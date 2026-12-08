@@ -172,17 +172,39 @@ export async function renderPane($: EngineInterface, e: RenderInput, v: Telemetr
     )
   }
 
+  // Leyenda: solo los estados que hay ahora en el panel, con una palabra cada uno.
+  const shown = legendOf(v.lines)
   return (
     <Box flexDirection="column" paddingTop={1}>
       {v.lines.length === 0 && <Text dimColor>No timings yet.</Text>}
       {visibleLines(v.lines, collapsed).map(row)}
-      <Text> </Text>
-      <Text dimColor>
-        <Text color={statusColor('running')}>●</Text> Working  <Text color={statusColor('waiting')}>●</Text> Waiting for a subagent{'  '}
-        <Text color={statusColor('asking')}>●</Text> Waiting for you  <Text color={statusColor('queued')}>●</Text> Queued (lock){'  '}
-        <Text color={statusColor('done')}>●</Text> Done{'  '}
-        <Text color={statusColor('failed')}>●</Text> Failed
-      </Text>
+      {shown.length > 0 ? <Text> </Text> : null}
+      {shown.length > 0 ? (
+        <Text dimColor>
+          {shown.map(([status, word], i) => (
+            <Text key={status}>
+              {i > 0 ? '  ' : ''}
+              <Text color={statusColor(status)}>●</Text> {word}
+            </Text>
+          ))}
+        </Text>
+      ) : null}
     </Box>
   )
+}
+
+/** Orden fijo de la leyenda y la palabra de cada estado. */
+const LEGEND: [NonNullable<TreeLine['status']>, string][] = [
+  ['running', 'working'],
+  ['waiting', 'subagent'],
+  ['asking', 'you'],
+  ['queued', 'lock'],
+  ['done', 'done'],
+  ['failed', 'failed'],
+]
+
+/** Los estados de la leyenda que tiene algún agente del panel. */
+export function legendOf(lines: readonly TreeLine[]): [NonNullable<TreeLine['status']>, string][] {
+  const present = new Set(lines.filter(l => l.kind === 'agent').map(l => l.status))
+  return LEGEND.filter(([status]) => present.has(status))
 }
