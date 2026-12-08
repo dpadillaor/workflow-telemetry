@@ -260,7 +260,7 @@ export function buildGroupsView(s: Stats, now: number, agentId?: string): Groups
   }))
   const overhead = total - [...merged.values()].reduce((a, c) => a + c.ms, 0)
   if (overhead > 0) groups.push({ label: '🔩 Overhead', ms: overhead, share: share(overhead), parts: [] })
-  return { groups: groups.filter(g => g.ms > 0).sort((a, b) => b.ms - a.ms), output, agents: [], agentId: only?.id }
+  return { groups: groups.filter(g => g.ms > 0).sort((a, b) => b.ms - a.ms), output, agentId: only?.id }
 }
 
 /** La misma parte de varios agentes, una sola: tiempo, llamadas y tiempo de pared sumados, y la más lenta. */

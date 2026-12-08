@@ -136,6 +136,7 @@ test('pestañas: Calls en orden y con su etiqueta, Slowest, Groups; se vuelve a 
   await ui.press({ key: 'tab:calls' })
   let seen = await all()
   // Cada llamada: hora, agente, emoji, etiqueta y duración; la más reciente arriba.
+  // Tras las pestañas (solo main: sin selector de agente).
   const first = seen.indexOf('Groups') + 1
   expect(seen[first]).toMatch(/^\d\d:\d\d$/)
   expect(seen.slice(first + 1, first + 3)).toEqual(['main', '📖'])

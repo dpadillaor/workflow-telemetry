@@ -17,19 +17,23 @@ const DUR_W = 8
 
 export type CallListKind = 'calls' | 'slowest'
 
-/** Ancho de la etiqueta: lo que dejan las columnas fijas (iguales en Calls y en Slowest). */
-export function labelRoom(columns: number): number {
-  return columns - AT_W - AGENT_W - ICON_W - DUR_W
+/**
+ * Ancho de la etiqueta: lo que dejan las columnas fijas (iguales en Calls y en Slowest). Sin la del
+ * agente cuando hay uno elegido en el filtro: sería la misma en todas las filas.
+ */
+export function labelRoom(columns: number, showAgent = true): number {
+  return columns - AT_W - (showAgent ? AGENT_W : 0) - ICON_W - DUR_W
 }
 
 /**
  * Calls: hora, agente, emoji, etiqueta y duración. Slowest: lo que tardó primero (en negrita) y
  * después la hora, agente, emoji y etiqueta.
  * `rows` ya viene recortado al alto del panel; `more`, las que no caben, en una última fila.
+ * `showAgent` false (un agente elegido en el filtro): sin la columna del agente, más sitio a la etiqueta.
  */
-export function renderCallList($: EngineInterface, e: RenderInput, rows: readonly CallRow[], columns: number, kind: CallListKind, more = 0) {
+export function renderCallList($: EngineInterface, e: RenderInput, rows: readonly CallRow[], columns: number, kind: CallListKind, more = 0, showAgent = true) {
   const { Box, Text } = $.ui.resolve(e)
-  const room = labelRoom(columns)
+  const room = labelRoom(columns, showAgent)
   const isSlowest = kind === 'slowest'
   // En Calls, la duración a la derecha y atenuada; en Slowest, lo primero, pegada a la izquierda y en negrita.
   const duration = (ms: number) => (
@@ -44,9 +48,11 @@ export function renderCallList($: EngineInterface, e: RenderInput, rows: readonl
       <Box width={AT_W} flexShrink={0}>
         <Text dimColor>{hhmm(r.at)}</Text>
       </Box>
-      <Box width={AGENT_W} flexShrink={0}>
-        <Text color={r.model ? modelColor(r.model) : undefined} dimColor={!r.model} wrap="truncate-end">{fitName(r.agent, AGENT_W - 1, 2)}</Text>
-      </Box>
+      {showAgent ? (
+        <Box width={AGENT_W} flexShrink={0}>
+          <Text color={r.model ? modelColor(r.model) : undefined} dimColor={!r.model} wrap="truncate-end">{fitName(r.agent, AGENT_W - 1, 2)}</Text>
+        </Box>
+      ) : null}
       <Box width={ICON_W} flexShrink={0}>
         <Text>{r.icon}</Text>
       </Box>

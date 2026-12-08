@@ -4,7 +4,8 @@
 
 import type { EngineInterface, RenderInput } from 'claude-code'
 
-import type { CallRow, GroupsView, PanelView, TelemetryView, TreeLine } from '../../types'
+import type { AgentFilter, CallRow, GroupsView, PanelView, TelemetryView, TreeLine } from '../../types'
+import { COMPACT_BELOW_ROWS, filterRows, renderAgentFilter, showsFilter } from './agent-filter'
 import { renderCallList } from './calls'
 import { visibleLines } from './collapse'
 import { renderGroups } from './groups'
@@ -21,12 +22,15 @@ export const PANE_TITLE = 'Timings'
 /** Lo que el panel puede dibujar: cada pestaña, que solo se construye si es la que se ve. */
 export type PaneSource = {
   tree: () => TelemetryView
-  /** Las últimas llamadas, como mucho `limit`. */
-  calls: (limit?: number) => CallRow[]
-  /** Cuántas llamadas guarda el registro (para «… N more»). */
-  callCount: () => number
-  slowest: () => CallRow[]
-  /** Groups de todos los agentes, o solo de `agentId` (si ya no existe, de todos). */
+  /** El filtro por agente: los agentes y el elegido, si aún existe (`agentId` es lo guardado). */
+  agentFilter: (agentId?: string) => AgentFilter
+  /** Las últimas llamadas de todos (o de `agentId`), como mucho `limit`. */
+  calls: (limit?: number, agentId?: string) => CallRow[]
+  /** Cuántas llamadas guarda el registro de todos (o de `agentId`), para «… N more». */
+  callCount: (agentId?: string) => number
+  /** Las más lentas de todos (o de `agentId`). */
+  slowest: (agentId?: string) => CallRow[]
+  /** Groups de todos los agentes, o solo de `agentId`. */
   groups: (agentId?: string) => GroupsView
 }
 
@@ -86,7 +90,7 @@ const HEADER_ROWS = 2
 
 export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSource) {
   const { Box, Button, Text } = $.ui.resolve(e)
-  const { view, collapsed, expanded, groupsAgent } = await readPanel($)
+  const { view, collapsed, expanded, agentFilter } = await readPanel($)
   // El ancho y el alto del cuerpo del panel; en una superficie que no los da, un panel estrecho y todo.
   const props = e.props as { bodyColumns?: unknown; scroll?: { bodyRows?: unknown } }
   const columns = typeof props.bodyColumns === 'number' ? props.bodyColumns : DEFAULT_COLUMNS
@@ -103,12 +107,20 @@ export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSo
       ])}
     </Box>
   )
-  const body =
-    view === 'calls' ? callList($, e, src, columns, rows)
-    : view === 'slowest' ? slowestList($, e, src, columns, rows)
-    // Groups, entero: si no cabe, el panel hace scroll (Calls y Slowest sí recortan con «… N more»).
-    : view === 'groups' ? renderGroups($, e, src.groups(groupsAgent), columns)
-    : renderTree($, e, src, { collapsed, expanded, columns })
+  // Calls, Slowest y Groups comparten el selector de agente, arriba (si hay más de uno; compacto con
+  // poco alto); las listas caben en lo que deja.
+  const filter = view === 'tree' ? undefined : src.agentFilter(agentFilter)
+  const compact = typeof props.scroll?.bodyRows === 'number' && props.scroll.bodyRows < COMPACT_BELOW_ROWS
+  const listRows = rows === undefined || !filter ? rows : Math.max(1, rows - filterRows(filter, compact))
+  const body = !filter
+    ? renderTree($, e, src, { collapsed, expanded, columns })
+    : [
+        showsFilter(filter) ? renderAgentFilter($, e, filter, { columns, compact }) : null,
+        ...(view === 'calls' ? callList($, e, src, columns, listRows, filter.agentId)
+        : view === 'slowest' ? slowestList($, e, src, columns, listRows, filter.agentId)
+        // Groups, entero: si no cabe, el panel hace scroll (Calls y Slowest sí recortan con «… N more»).
+        : renderGroups($, e, src.groups(filter.agentId), columns)),
+      ]
   return (
     <Box flexDirection="column" paddingTop={1}>
       {tabs}
@@ -117,17 +129,17 @@ export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSo
   )
 }
 
-/** Calls: las últimas que caben y, si no caben todas, «… N more». */
-function callList($: EngineInterface, e: RenderInput, src: PaneSource, columns: number, rows: number | undefined) {
-  const { shown, more } = fitRows(src.callCount(), rows)
-  return renderCallList($, e, src.calls(shown), columns, 'calls', more)
+/** Calls: las últimas (de todos o de `agentId`) que caben y, si no caben todas, «… N more». */
+function callList($: EngineInterface, e: RenderInput, src: PaneSource, columns: number, rows: number | undefined, agentId: string | undefined) {
+  const { shown, more } = fitRows(src.callCount(agentId), rows)
+  return renderCallList($, e, src.calls(shown, agentId), columns, 'calls', more, agentId === undefined)
 }
 
-/** Slowest: las más lentas que caben y, si no caben todas, «… N more». */
-function slowestList($: EngineInterface, e: RenderInput, src: PaneSource, columns: number, rows: number | undefined) {
-  const all = src.slowest()
+/** Slowest: las más lentas (de todos o de `agentId`) que caben y, si no caben todas, «… N more». */
+function slowestList($: EngineInterface, e: RenderInput, src: PaneSource, columns: number, rows: number | undefined, agentId: string | undefined) {
+  const all = src.slowest(agentId)
   const { shown, more } = fitRows(all.length, rows)
-  return renderCallList($, e, all.slice(0, shown), columns, 'slowest', more)
+  return renderCallList($, e, all.slice(0, shown), columns, 'slowest', more, agentId === undefined)
 }
 
 function renderTree($: EngineInterface, e: RenderInput, src: PaneSource, o: { collapsed: ReadonlySet<string>; expanded: ReadonlySet<string>; columns: number }) {

@@ -1,12 +1,18 @@
-// Registro de llamadas de la sesión, de todos los agentes: las últimas CALL_LOG_SIZE en un único
-// buffer circular, y las SLOWEST_SIZE más lentas en una lista ordenada. Lo rellena el tool.run que
-// ya mide (un push y, como mucho, una inserción en 20); solo se lee al dibujar Calls o Slowest.
+// Registro de llamadas de la sesión: las últimas CALL_LOG_SIZE de todos los agentes en un buffer
+// circular y las SLOWEST_SIZE más lentas en una lista ordenada; y lo mismo de cada agente, más
+// pequeño (AGENT_LOG_SIZE y SLOWEST_SIZE), para filtrar por agente sin que uno poco activo salga vacío
+// porque los demás llenaron el buffer común. Las listas comparten las mismas entradas (referencias):
+// como mucho CALL_LOG_SIZE + (AGENT_LOG_SIZE + SLOWEST_SIZE) × agentes llamadas en memoria (un agente
+// que terminó se queda con DONE_LOG_SIZE recientes), y un /clear lo vacía todo. Lo rellena el tool.run que ya mide (dos push y como mucho dos inserciones
+// en 20); solo se lee al dibujar Calls o Slowest.
 
 import type { CategoryId } from './categories'
 
 /** Cuántas llamadas recientes se guardan (todas las de la sesión, de todos los agentes). */
 export const CALL_LOG_SIZE = 200
-/** Cuántas de las más lentas se guardan. */
+/** Cuántas llamadas recientes se guardan de cada agente: bastan para llenar el panel. */
+export const AGENT_LOG_SIZE = 50
+/** Cuántas de las más lentas se guardan (de todos, y de cada agente). */
 export const SLOWEST_SIZE = 20
 /** Largo máximo de la etiqueta de una llamada. */
 export const CALL_LABEL_MAX = 120
@@ -25,15 +31,23 @@ export type CallEntry = {
 
 /** `next`: dónde va la siguiente; lleno, es también la más antigua. */
 export type CallLog = { items: CallEntry[]; next: number; size: number }
-/** Lo que se guarda de las llamadas: las últimas y las más lentas (de mayor a menor). */
-export type CallRecord = { log: CallLog; slowest: CallEntry[] }
+/** Las últimas llamadas y las más lentas (de mayor a menor): de todos o de un agente. */
+export type CallLists = { log: CallLog; slowest: CallEntry[] }
+/** Lo que se guarda de las llamadas: las de todos y las de cada agente, por id. */
+export type CallRecord = CallLists & { byAgent: Map<string, CallLists> }
 
 export function newCallLog(size = CALL_LOG_SIZE): CallLog {
   return { items: [], next: 0, size }
 }
 
 export function newCallRecord(): CallRecord {
-  return { log: newCallLog(), slowest: [] }
+  return { log: newCallLog(), slowest: [], byAgent: new Map() }
+}
+
+/** Las listas de un agente (vacías si aún no hizo ninguna llamada), o las de todos sin `agentId`. */
+export function callsOf(r: CallRecord, agentId?: string): CallLists {
+  if (agentId === undefined) return r
+  return r.byAgent.get(agentId) ?? { log: newCallLog(AGENT_LOG_SIZE), slowest: [] }
 }
 
 export function pushCall(log: CallLog, entry: CallEntry): void {
@@ -54,10 +68,32 @@ export function pushSlowest(list: CallEntry[], entry: CallEntry, max = SLOWEST_S
   if (list.length > max) list.pop()
 }
 
-/** Guarda una llamada: en el buffer y, si toca, entre las más lentas. */
+/** Guarda una llamada: en el buffer de todos y en el de su agente y, si toca, entre las más lentas de ambos. */
 export function recordCall(r: CallRecord, entry: CallEntry): void {
   pushCall(r.log, entry)
   pushSlowest(r.slowest, entry)
+  let own = r.byAgent.get(entry.agentId)
+  if (!own) {
+    own = { log: newCallLog(AGENT_LOG_SIZE), slowest: [] }
+    r.byAgent.set(entry.agentId, own)
+  }
+  pushCall(own.log, entry)
+  pushSlowest(own.slowest, entry)
+}
+
+/** Lo que se queda de las recientes de un agente que terminó (sus 20 más lentas se quedan enteras). */
+export const DONE_LOG_SIZE = 20
+
+/**
+ * Un agente terminó: sus recientes se recortan a las DONE_LOG_SIZE últimas (en un buffer nuevo, que
+ * puede volver a crecer si el agente sigue). Sus más lentas no se tocan.
+ */
+export function trimAgentCalls(r: CallRecord, agentId: string): void {
+  const own = r.byAgent.get(agentId)
+  if (!own || own.log.items.length <= DONE_LOG_SIZE) return
+  const log = newCallLog(AGENT_LOG_SIZE)
+  for (const c of latestCalls(own.log, DONE_LOG_SIZE).reverse()) pushCall(log, c)
+  own.log = log
 }
 
 /** Las llamadas guardadas, de la más reciente a la más antigua; como mucho `limit`. */

@@ -9,7 +9,7 @@ import type { ProjectSource } from '../project-config'
 import { repoRootOf } from '../paths'
 import { SUBAGENT_TOOLS } from '../tools'
 import { PANE_ID, PANE_TITLE, renderPane, resetPanel } from '../ui/pane'
-import { callLabel, recordCall } from './calls'
+import { callLabel, recordCall, trimAgentCalls } from './calls'
 import { categoryOfTool, categoryRules, toolKey } from './categories'
 import type { CategoryRules } from './categories'
 import { classifyBash } from './classify'
@@ -23,7 +23,7 @@ import { MAIN, addPhase, closeOpenPhase, addUsage, askFor, countRequest, dropGen
 import type { LoopStats, LoopStatus } from './stats'
 import { sessionTitle } from './title'
 import { takesGeneration } from './tree'
-import { buildCalls, buildGroups, buildSlowest, buildView } from './view'
+import { buildAgentFilter, buildCalls, buildGroups, buildSlowest, buildView, callCount } from './view'
 
 export { createTelemetry } from './state'
 export type { Telemetry } from './state'
@@ -100,6 +100,8 @@ async function syncAgents($: EngineInterface, t: Telemetry): Promise<void> {
     if (sessionCwd && a.cwd && a.cwd !== sessionCwd) l.isWorktree = true
     l.parentId = a.parentId ?? l.parentId
     l.status = STATUS[a.status] ?? l.status
+    // Terminado: sus recientes se recortan (memoria acotada); sus más lentas se quedan.
+    if (l.status !== 'running') trimAgentCalls(t.stats.calls, l.id)
     l.type = l.type ?? a.type
     l.name = l.name ?? a.name
     l.description = l.description ?? (a.description || undefined)
@@ -196,9 +198,10 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     // Cada pestaña se construye solo si es la que se ve.
     return renderPane($, e, {
       tree: () => buildView(t.stats, now),
-      calls: limit => buildCalls(t.stats, limit),
-      callCount: () => t.stats.calls.log.items.length,
-      slowest: () => buildSlowest(t.stats),
+      agentFilter: agentId => buildAgentFilter(t.stats, agentId),
+      calls: (limit, agentId) => buildCalls(t.stats, limit, agentId),
+      callCount: agentId => callCount(t.stats, agentId),
+      slowest: agentId => buildSlowest(t.stats, agentId),
       groups: agentId => buildGroups(t.stats, now, agentId),
     })
   })
@@ -266,7 +269,10 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     if (l?.turnStartedAt !== undefined) {
       l.lifeMs += performance.now() - l.turnStartedAt
       l.turnStartedAt = undefined
-      if (e.agentId !== undefined) l.status = e.reason === 'error' ? 'failed' : 'done'
+      if (e.agentId !== undefined) {
+        l.status = e.reason === 'error' ? 'failed' : 'done'
+        trimAgentCalls(t.stats.calls, l.id)
+      }
     }
     changed($, t, true)
     return next(e)

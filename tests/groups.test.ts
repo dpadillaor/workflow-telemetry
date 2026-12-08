@@ -99,7 +99,7 @@ test('Calls sin sitio: «… N more» en la última fila', async ($, on) => {
   await ui.press({ key: 'tab:calls' })
   const seen = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   await ui.unmount()
-  // bodyRows 6: margen y pestañas, 3 llamadas y «… 6 more».
+  // bodyRows 6: margen y pestañas, 3 llamadas y «… 6 more» (solo main: sin selector de agente).
   expect(seen.filter(x => x.startsWith('echo'))).toEqual(['echo 8', 'echo 7', 'echo 6'])
   expect(seen.at(-1)).toBe('… 6 more')
 })

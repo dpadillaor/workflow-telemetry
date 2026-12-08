@@ -50,14 +50,17 @@ export type Group = {
   parts: Part[]
 }
 
-/** Un agente del selector de Groups: su id y su nombre. */
+/** Un agente del selector: su id y su nombre. */
 export type AgentRef = { id: string; label: string }
 
 /**
- * La pestaña Groups: sus grupos, de más a menos tiempo, y la salida en tokens. `agentId`: el agente
- * que se ve (ausente: todos); `agents`: los que se pueden elegir, en orden de creación (main primero).
+ * El filtro por agente de Calls, Slowest y Groups: los que se pueden elegir, en orden de creación
+ * (main primero), y el elegido (ausente: todos).
  */
-export type GroupsView = { groups: Group[]; output?: number; agentId?: string; agents: AgentRef[] }
+export type AgentFilter = { agents: AgentRef[]; agentId?: string }
+
+/** La pestaña Groups: sus grupos, de más a menos tiempo, y la salida en tokens. `agentId`: el agente que se ve (ausente: todos). */
+export type GroupsView = { groups: Group[]; output?: number; agentId?: string }
 
 /** Tokens de un agente: `context` el de su última petición, `output` la suma de todas. */
 export type Tokens = { context?: number; output?: number }
@@ -116,9 +119,9 @@ declare module 'claude-code' {
   interface PluginState {
     /**
      * `collapsed`: los agentes plegados (por id). `expanded`: las categorías desplegadas
-     * (`<agente>|<categoría>`). `view`: la pestaña. `groupsAgent`: el agente de Groups (`''`: todos).
+     * (`<agente>|<categoría>`). `view`: la pestaña. `agentFilter`: el agente de Calls, Slowest y Groups (`''`: todos).
      * Todo hasta un /clear.
      */
-    'workflow-telemetry': { collapsed: string[]; expanded: string[]; view: PanelView; groupsAgent: string }
+    'workflow-telemetry': { collapsed: string[]; expanded: string[]; view: PanelView; agentFilter: string }
   }
 }

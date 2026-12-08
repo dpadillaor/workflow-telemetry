@@ -94,11 +94,12 @@ test('a 40 columnas nada pasa a dos líneas: pestañas cortas y Calls con la eti
   await ui.press({ key: 'tab:slowest' })
   const slow = await all()
   await ui.unmount()
+  // Tras las pestañas (solo main: sin selector de agente).
   const body = slow.slice(7).filter(x => x.trim() !== '')
   expect(body[0]).toMatch(/^\d+(\.\d)?s$|^\d+:\d\d$/)
   expect(body[1]).toMatch(/^\d\d:\d\d$/)
   expect(slow.slice(7).filter(x => x.startsWith('grep'))).toHaveLength(2)
-  // bodyRows 5: margen y pestañas, 2 llamadas y «… 4 more».
+  // bodyRows 5: margen y pestañas, 2 llamadas y «… 4 more» (solo main: sin selector de agente).
   const labels = seen.filter(x => x.startsWith('grep'))
   expect(labels).toHaveLength(2)
   expect(seen.at(-1)).toBe('… 4 more')

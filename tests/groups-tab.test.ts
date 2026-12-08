@@ -3,8 +3,8 @@ import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { addPhase, loopOf, newStats } from '../hooks/telemetry/stats'
-import { buildGroups } from '../hooks/telemetry/view'
-import { agentChoice, choiceWidth } from '../hooks/ui/groups'
+import { buildAgentFilter } from '../hooks/telemetry/view'
+import { agentChoice, choiceWidth } from '../hooks/ui/agent-filter'
 import { nextOption } from '../hooks/ui/panel-state'
 import { CALLS_W, callsText, reasonedText, textWidth } from '../hooks/ui/format'
 
@@ -137,24 +137,24 @@ test('filtro por agente en Groups: All por defecto, cicla por main y cada subage
   const seen = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text.trimEnd())
 
   // El selector va en un marco como la leyenda: ◀ al principio, el nombre en lo que sobra y ▶ al final.
-  const frame = (await ui.find({ type: 'Box', key: 'agent' })) as unknown as El
+  const frame = (await ui.find({ type: 'Box', key: 'filter' })) as unknown as El
   expect(frame.props).toMatchObject({ borderStyle: 'round', borderDimColor: true, paddingX: 1 })
   const inner = frame.children.filter(isEl)
-  expect([inner[0]?.props?.key, inner[1]?.props?.flexGrow, inner[2]?.props?.key]).toEqual(['groups:prev', 1, 'groups:next'])
+  expect([inner[0]?.props?.key, inner[1]?.props?.flexGrow, inner[2]?.props?.key]).toEqual(['filter:prev', 1, 'filter:next'])
   let all = await seen()
   expect(all).toContain('All')
   expect(all).toContain('Read')
   expect(all).toContain('Grep')
   expect(all.at(-1)).toBe('↓ 1.4k')
 
-  await ui.press({ key: 'groups:next' })
+  await ui.press({ key: 'filter:next' })
   all = await seen()
   expect(all).toContain('main (1/2)')
   expect(all).toContain('Read')
   expect(all).not.toContain('Grep')
   expect(all.at(-1)).toBe('↓ 900')
 
-  await ui.press({ key: 'groups:next' })
+  await ui.press({ key: 'filter:next' })
   all = await seen()
   expect(all.some(x => x.endsWith('(2/2)'))).toBe(true)
   expect(all).not.toContain('Read')
@@ -162,9 +162,9 @@ test('filtro por agente en Groups: All por defecto, cicla por main y cada subage
   expect(all.at(-1)).toBe('↓ 450')
 
   // Tras el último, vuelta a All; hacia atrás desde All, el último.
-  await ui.press({ key: 'groups:next' })
+  await ui.press({ key: 'filter:next' })
   expect(await seen()).toContain('All')
-  await ui.press({ key: 'groups:prev' })
+  await ui.press({ key: 'filter:prev' })
   expect((await seen()).some(x => x.endsWith('(2/2)'))).toBe(true)
   await ui.unmount()
 })
@@ -174,13 +174,13 @@ test('un agente elegido que ya no existe (tras un /clear) vuelve a All; el nombr
   const a = loopOf(s, 'a1')
   a.name = 'un subagente con un nombre larguísimo que no cabe'
   addPhase(a, 'thinking', 1_000, 1)
-  expect(agentChoice(buildGroups(s, 0, 'a1'), 30).trimEnd()).toMatch(/…\s\(2\/2\)$/)
-  const gone = buildGroups(newStats(0), 0, 'a1')
+  expect(agentChoice(buildAgentFilter(s, 'a1'), 30).trimEnd()).toMatch(/…\s\(2\/2\)$/)
+  const gone = buildAgentFilter(newStats(0), 'a1')
   expect(gone.agentId).toBeUndefined()
   expect(agentChoice(gone, 56).trimEnd()).toBe('All')
   // Ancho fijo: All, un nombre corto y uno largo ocupan lo mismo, así ◀ y ▶ no se mueven.
   for (const columns of [56, 30, 24]) {
-    const widths = [buildGroups(s, 0), buildGroups(s, 0, 'main'), buildGroups(s, 0, 'a1')].map(v => textWidth(agentChoice(v, columns)))
+    const widths = [buildAgentFilter(s), buildAgentFilter(s, 'main'), buildAgentFilter(s, 'a1')].map(v => textWidth(agentChoice(v, columns)))
     expect(widths).toEqual([choiceWidth(columns), choiceWidth(columns), choiceWidth(columns)])
   }
   expect(choiceWidth(56)).toBe(56 - 4 - 4 - 6)
