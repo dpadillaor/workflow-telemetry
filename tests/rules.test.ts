@@ -16,7 +16,14 @@ test('Bash se clasifica por intención, sin envoltorios', async () => {
     ['scripts/git-cleanup.sh --yes', 'git', 'git-cleanup.sh'],
     ['gh pr create --fill', 'gh', 'gh pr'],
     ['pnpm exec oxlint src', 'lint', 'oxlint'],
-    ['pnpm -s tsc -p .', 'lint', 'pnpm tsc'],
+    ['pnpm -s tsc -p .', 'types', 'pnpm tsc'],
+    ['/x/node_modules/.bin/tsc -p tc', 'types', 'tsc'],
+    ['pnpm typecheck', 'types', 'pnpm typecheck'],
+    ['npx prettier --check .', 'format', 'prettier'],
+    ['pnpm format', 'format', 'pnpm format'],
+    ['ruff format src', 'format', 'ruff'],
+    ['ruff check src', 'lint', 'ruff'],
+    ['cargo fmt', 'format', 'cargo'],
     ['pnpm spec:check', 'lint', 'pnpm spec:check'],
     ['cd packages/x && pnpm vitest run a.test.ts', 'tests', 'pnpm vitest'],
     ['uv run pytest -q', 'tests', 'pytest'],
@@ -29,6 +36,11 @@ test('Bash se clasifica por intención, sin envoltorios', async () => {
     ['pnpm mytool run', 'other', 'pnpm mytool'],
     ['curl -s localhost:3000 | jq .', 'other', 'curl'],
     ['FOO=1 git status', 'git', 'git status'],
+    ["python3 - <<'EOF'\nimport json\ns = open('a').read()\ngit status\nEOF", 'python', 'inline script'],
+    ['cd /x && python3 tools/gen.py --out a', 'python', 'gen.py'],
+    ['python -c "print(1)"', 'python', 'inline script'],
+    ['python3 -m pytest -q', 'tests', 'python3 pytest'],
+    ["python3 - <<'EOF'\nprint(1)\nEOF\nclaude plugin test .", 'python', 'inline script'],
   ]
   for (const [cmd, category, sub] of cases) {
     expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
@@ -78,4 +90,72 @@ test('auto-aprobación de git worktree: list y remove dentro de .claude/worktree
   expect(worktreeAllowed('git worktree remove .claude/worktrees/*', ROOT, RULES)).toBeUndefined()
   expect(worktreeAllowed('git -C "$HOME" worktree remove .claude/worktrees/x', ROOT, RULES)).toBeUndefined()
   expect(worktreeAllowed('git worktree remove .claude/worktrees/x\nrm -rf /', ROOT, RULES)).toBeUndefined()
+})
+
+test('el semáforo solo mira el verbo tras un gestor de paquetes', async () => {
+  expect(lockGroupOf('rg verify src/')).toBeUndefined()
+  expect(lockGroupOf('echo db:migrate')).toBeUndefined()
+  expect(lockGroupOf('grep db:reset x')).toBeUndefined()
+  expect(lockGroupOf('echo prisma generate')).toBeUndefined()
+  expect(lockGroupOf('git commit -m "pnpm verify; pnpm install"')).toBeUndefined()
+  expect(lockGroupOf('pnpm -s verify')).toBe('quality-and-db')
+  expect(lockGroupOf('cd x && yarn db:reset')).toBe('quality-and-db')
+  expect(lockGroupOf('pnpm prisma generate')).toBe('quality-and-db')
+})
+
+test('Bash: el builtin test, las comillas y las opciones de python', async () => {
+  const cases: [string, string, string][] = [
+    ['test -f x || pnpm install', 'deps', 'pnpm install'],
+    ['[ -d node_modules ] || npm ci', 'deps', 'npm ci'],
+    ['pnpm test', 'tests', 'pnpm test'],
+    ['git commit -m "wip; pnpm test"', 'git', 'git commit'],
+    ["git commit -m 'a && pnpm vitest | x'", 'git', 'git commit'],
+    ['echo "a \\" ; pnpm test"', 'other', 'echo'],
+    ['echo "a" ; pnpm test', 'tests', 'pnpm test'],
+    ['python3 -I script.py', 'python', 'script.py'],
+    ['python3 -u x.py', 'python', 'x.py'],
+    ['python3 -W ignore -X dev tools/run.py --flag', 'python', 'run.py'],
+    ['python3 -Ic "print(1)"', 'python', 'inline script'],
+    ['python3 -u -', 'python', 'inline script'],
+    ["python3 -u <<'EOF'\nprint(1)\nEOF", 'python', 'inline script'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
+})
+
+test('un apóstrofo en un comentario o sin cerrar no rompe el partido en segmentos', async () => {
+  const cases: [string, string, string][] = [
+    ["# Let's run the gate\n./scripts/check.sh --fast", 'gate', 'check.sh --fast'],
+    ["cd x # it's fine\npnpm test", 'tests', 'pnpm test'],
+    ["echo it's && pnpm verify", 'gate', 'pnpm verify'],
+    ['echo a#b; pnpm test', 'tests', 'pnpm test'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
+  expect(lockGroupOf("# Let's run the gate\n./scripts/check.sh --fast")).toBe('quality-and-db')
+  expect(lockGroupOf("echo it's && pnpm verify")).toBe('quality-and-db')
+  expect(lockGroupOf("cd x # it's fine\npnpm install")).toBe('deps')
+})
+
+test('los comandos que solo leen o buscan van a Read/search', async () => {
+  const cases: [string, string, string][] = [
+    ['cat a.ts', 'read', 'cat'],
+    ['rg -n foo src | head -20', 'read', 'rg'],
+    ["sed -n '1,5p' f", 'read', 'sed'],
+    ["sed -i 's/a/b/' f", 'other', 'sed'],
+    ["sed -n -i 's/a/b/p' f", 'other', 'sed'],
+    ["awk '{print $1}' f", 'read', 'awk'],
+    ["awk '{print $1}' f > out.txt", 'other', 'awk'],
+    ['grep -r x . 2>/dev/null', 'read', 'grep'],
+    ['find . -name "*.tmp" -delete', 'other', 'find'],
+    ['grep x && pnpm test', 'tests', 'pnpm test'],
+    ["cat <<'EOF' > f\nhola\nEOF", 'other', 'cat'],
+    ['cat a >> b', 'other', 'cat'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
+  expect(lockGroupOf('cat scripts/check.sh')).toBeUndefined()
 })

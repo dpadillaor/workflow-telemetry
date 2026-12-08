@@ -3,7 +3,7 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import { segments, unwrap } from './classify'
+import { RUNNERS, segments, unwrap } from './classify'
 
 export type LockGroup = 'quality-and-db' | 'deps'
 
@@ -21,9 +21,11 @@ export function lockGroupOf(command: string): LockGroup | undefined {
     const t = unwrap(seg)
     const [head = '', verb = '', arg = ''] = t
     if (QUALITY_AND_DB.some(re => re.test(head))) return 'quality-and-db'
-    if (QUALITY_VERBS.has(head) || QUALITY_VERBS.has(verb)) return 'quality-and-db'
-    if ((head === 'prisma' && (verb === 'generate' || verb === 'migrate')) || (verb === 'prisma' && arg === 'generate')) return 'quality-and-db'
-    if (['pnpm', 'npm', 'yarn', 'bun'].includes(head) && ['install', 'i', 'ci', 'add'].includes(verb)) group = 'deps'
+    // El verbo solo cuenta tras un gestor de paquetes: `rg verify src/` o `echo db:migrate` no.
+    const isRunner = RUNNERS.has(head)
+    if (QUALITY_VERBS.has(head) || (isRunner && QUALITY_VERBS.has(verb))) return 'quality-and-db'
+    if ((head === 'prisma' && (verb === 'generate' || verb === 'migrate')) || (isRunner && verb === 'prisma' && arg === 'generate')) return 'quality-and-db'
+    if (isRunner && ['install', 'i', 'ci', 'add'].includes(verb)) group = 'deps'
   }
   return group
 }

@@ -6,41 +6,115 @@ export type Category =
   | 'git'
   | 'gh'
   | 'lint'
+  | 'format'
+  | 'types'
   | 'tests'
   | 'db'
   | 'deps'
+  | 'python'
+  | 'read'
   | 'other'
 
 export type Classified = { category: Category; sub: string }
 
 export const CATEGORY_LABEL: Record<Category, string> = {
-  gate: '🚦 quality-gate',
-  git: '🌿 git',
-  gh: '🐙 github (gh)',
-  lint: '🧹 lint/format/types',
-  tests: '🧪 tests',
-  db: '🗄️ db/schema',
-  deps: '📦 deps/build',
-  other: '🔧 other',
+  gate: '🚦 Quality gate',
+  git: '🌿 Git',
+  gh: '🐙 GitHub (gh)',
+  lint: '🧹 Lint',
+  format: '🎨 Format',
+  types: '🔤 Types',
+  tests: '🧪 Tests',
+  db: '💾 DB/schema',
+  deps: '📦 Deps/build',
+  python: '🐍 Python',
+  // La misma etiqueta que las herramientas Read/Grep/Glob en tree.ts: suman en una sola línea.
+  read: '📖 Read/search',
+  other: '🔧 Other',
 }
 
 // Prioridad cuando un comando encadena varias cosas (`cd x && pnpm test`).
-const PRIORITY: Category[] = ['gate', 'tests', 'db', 'lint', 'deps', 'gh', 'git', 'other']
+const PRIORITY: Category[] = ['gate', 'tests', 'db', 'types', 'lint', 'format', 'deps', 'gh', 'git', 'python', 'read', 'other']
 
 const NOISE = new Set(['cd', 'export', 'echo', 'sleep', 'true', 'set', 'source', '.', 'printf'])
-const RUNNERS = new Set(['pnpm', 'npm', 'yarn', 'bun'])
-const LINT = new Set(['oxlint', 'oxfmt', 'eslint', 'prettier', 'ruff', 'biome', 'tsc', 'typecheck', 'mypy', 'pyright', 'spec:check', 'lint', 'format', 'fmt'])
+/** Gestores de paquetes que ejecutan scripts (`pnpm test`); también los usa el semáforo. */
+export const RUNNERS = new Set(['pnpm', 'npm', 'yarn', 'bun'])
+// Lint: busca errores y malas prácticas. Format: el formato del código. Types: que los tipos cuadren.
+const LINT = new Set(['oxlint', 'eslint', 'ruff', 'biome', 'spec:check', 'lint', 'clippy', 'golangci-lint'])
+const FORMAT = new Set(['oxfmt', 'prettier', 'format', 'fmt', 'gofmt', 'black', 'rustfmt'])
+const TYPES = new Set(['tsc', 'typecheck', 'mypy', 'pyright', 'vue-tsc'])
 const TESTS = new Set(['vitest', 'jest', 'pytest', 'test', 'playwright', 'e2e', 'mocha'])
 const DB = new Set(['prisma', 'db:generate', 'db:migrate', 'db:migrate:check', 'db:reset', 'db:push', 'db:seed'])
+/** Comandos que solo leen o buscan (como las herramientas Read/Grep/Glob). `sed` y `awk` aparte. */
+const READ = new Set(['cat', 'head', 'tail', 'less', 'grep', 'rg', 'find', 'fd', 'ls', 'tree', 'wc', 'stat', 'file', 'du'])
 const BUILD = new Set(['docker', 'docker-compose', 'build', 'tsup', 'vite', 'webpack', 'make'])
 const INSTALL = new Set(['install', 'i', 'add', 'ci', 'remove', 'update', 'up'])
 
-/** Parte el comando en segmentos por `&&`, `||`, `;`, `|` y saltos de línea. */
+/** Quita el cuerpo de los heredocs (`<<'EOF' … EOF`): es texto o un script, no comandos. */
+export function stripHeredocs(command: string): string {
+  return command.replace(/(<<-?\s*['"]?(\w+)['"]?)([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$1$3')
+}
+
+/** Python ejecutado: `python3 -`, `python x.py`, `python -c`… (no `python -m pytest`, que es tests). */
+export function isPythonCommand(command: string): boolean {
+  return segments(command).some(s => classifyTokens(unwrap(s))?.category === 'python')
+}
+
+/**
+ * Parte el comando en segmentos por `&&`, `||`, `;`, `|` y saltos de línea,
+ * salvo dentro de comillas simples o dobles (`git commit -m "a; b"` es uno solo).
+ * Los comentarios (`# …` al inicio de una palabra, fuera de comillas) se quitan antes.
+ * Si queda una comilla sin cerrar (`echo it's && …`), se parte como antes, sin mirar comillas.
+ */
 export function segments(command: string): string[] {
-  return command
-    .split(/&&|\|\||;|\||\n/)
-    .map(s => s.trim())
-    .filter(Boolean)
+  const text = stripHeredocs(command)
+  const quoted = splitQuoted(text)
+  const parts = quoted ?? text.split(/&&|\|\||;|\||\n/)
+  return parts.map(s => s.trim()).filter(Boolean)
+}
+
+/** Separadores tras los que empieza una palabra (y por tanto puede empezar un comentario). */
+const WORD_START = /[\s;&|()]/
+
+/** Parte respetando comillas y quitando comentarios; undefined si una comilla queda abierta. */
+function splitQuoted(text: string): string[] | undefined {
+  const out: string[] = []
+  let cur = ''
+  let quote: '"' | "'" | undefined
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] ?? ''
+    if (quote) {
+      // Dentro de comillas dobles una barra escapa el carácter siguiente; en simples no.
+      if (c === '\\' && quote === '"' && i + 1 < text.length) {
+        cur += c + (text[++i] ?? '')
+        continue
+      }
+      if (c === quote) quote = undefined
+      cur += c
+      continue
+    }
+    if (c === '\\' && i + 1 < text.length) {
+      cur += c + (text[++i] ?? '')
+      continue
+    }
+    // Un comentario llega hasta el salto de línea, que sigue separando segmentos.
+    if (c === '#' && (i === 0 || WORD_START.test(text[i - 1] ?? ''))) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i++
+      continue
+    }
+    if (c === '"' || c === "'") quote = c
+    if (c === ';' || c === '|' || c === '\n' || (c === '&' && text[i + 1] === '&')) {
+      out.push(cur)
+      cur = ''
+      // `&&` y `||` son dos caracteres.
+      if ((c === '&' || c === '|') && text[i + 1] === c) i++
+      continue
+    }
+    cur += c
+  }
+  if (quote) return undefined
+  out.push(cur)
+  return out
 }
 
 function tokens(segment: string): string[] {
@@ -99,8 +173,56 @@ function classifyTokens(t: string[]): Classified | undefined {
   if (name === 'gh') return { category: 'gh', sub: `gh ${firstWord(rest)}`.trim() }
   if (name === 'cargo' && rest[0] === 'test') return { category: 'tests', sub: 'cargo test' }
   if (name === 'go' && rest[0] === 'test') return { category: 'tests', sub: 'go test' }
+  if (/^python(\d+(\.\d+)?)?$/.test(name)) {
+    if (rest[0] === '-m' && rest[1]) return classifyName(rest[1], rest.slice(2), name)
+    return { category: 'python', sub: pythonSub(rest) }
+  }
   if (RUNNERS.has(name)) return classifyRunner(name, rest)
+  if (isReadOnly(name, rest)) return { category: 'read', sub: name }
+  // `test` / `[` sin gestor de paquetes es el builtin de la shell (`test -f x`), no los tests.
+  if (name === 'test' || name === '[') return undefined
   return classifyName(name, rest)
+}
+
+/** Opciones de python que llevan un valor aparte (`-W ignore`, `-X dev`). */
+const PYTHON_VALUE_FLAGS = new Set(['-W', '-X', '--check-hash-based-pycs'])
+
+/**
+ * «inline script» para `python3 -`, `-c` o un heredoc; si no, el nombre del fichero,
+ * saltando antes las opciones (`-u`, `-I`, `-W ignore`).
+ */
+function pythonSub(rest: string[]): string {
+  for (let i = 0; i < rest.length; i++) {
+    const r = rest[i] ?? ''
+    // `python3 < x.py`: el script es el fichero que entra por stdin.
+    if (r === '<') return rest[i + 1] ? base(rest[i + 1] ?? '') : 'inline script'
+    // `-`, un heredoc (`<<'EOF'`) o `-c` (también agrupado: `-Ic`).
+    if (r === '-' || r.startsWith('<') || /^-[A-Za-z]*c$/.test(r)) return 'inline script'
+    if (PYTHON_VALUE_FLAGS.has(r)) i++
+    else if (!r.startsWith('-')) return base(r)
+  }
+  return 'inline script'
+}
+
+/**
+ * Si el comando solo lee: uno de READ, `sed -n` sin `-i`, o `awk`; y en todos los casos sin
+ * redirigir la salida a un fichero (`cat <<'EOF' > f` escribe) ni `find -delete` / `-exec`.
+ */
+function isReadOnly(name: string, rest: string[]): boolean {
+  const isSed = name === 'sed' && rest.includes('-n') && !rest.some(r => r.startsWith('-i') || r.startsWith('--in-place'))
+  if (!READ.has(name) && !isSed && name !== 'awk') return false
+  if (name === 'find' && rest.some(r => r === '-delete' || r.startsWith('-exec') || r.startsWith('-ok'))) return false
+  return !writesFile(rest)
+}
+
+/** Redirige la salida normal (`>`, `>>`, `1>`) a un fichero que no es /dev/null. */
+function writesFile(rest: string[]): boolean {
+  return rest.some((r, i) => {
+    const m = r.match(/^1?>>?(.*)$/)
+    if (!m) return false
+    const target = m[1] || rest[i + 1] || ''
+    return !target.startsWith('&') && target !== '/dev/null'
+  })
 }
 
 function firstWord(rest: string[]): string {
@@ -120,7 +242,10 @@ function classifyName(name: string, rest: string[], runner?: string): Classified
   if (name === 'prisma') return { category: 'db', sub: `prisma ${firstWord(rest)}`.trim() }
   if (DB.has(name) || name.startsWith('db:')) return { category: 'db', sub: label }
   if (TESTS.has(name) || name.startsWith('test:')) return { category: 'tests', sub: label }
-  if (LINT.has(name) || name.startsWith('lint') || name.startsWith('typecheck')) return { category: 'lint', sub: label }
+  // `ruff format` / `biome format` / `cargo fmt` son formato aunque la herramienta también haga lint.
+  if (FORMAT.has(name) || name.startsWith('format') || FORMAT.has(rest[0] ?? '')) return { category: 'format', sub: label }
+  if (TYPES.has(name) || name.startsWith('typecheck') || name.startsWith('types')) return { category: 'types', sub: label }
+  if (LINT.has(name) || name.startsWith('lint')) return { category: 'lint', sub: label }
   if (BUILD.has(name) || name.startsWith('build')) return { category: 'deps', sub: label }
   return { category: 'other', sub: label || '(empty)' }
 }

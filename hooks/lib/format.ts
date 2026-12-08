@@ -34,9 +34,19 @@ export function fit(text: string, width: number): string {
   return text + ' '.repeat(width - chars.length)
 }
 
+/** El estado es un punto; lo que lo distingue es su color (statusColor). */
 export function statusIcon(l: TreeLine): string {
-  if (l.kind !== 'agent' || l.depth === 0) return ''
-  return l.status === 'running' ? '● ' : l.status === 'failed' ? '✗ ' : '✓ '
+  return l.kind === 'agent' ? '● ' : ''
+}
+
+/** running verde · waiting amarillo · asking azul · queued morado · done gris · failed rojo. */
+export function statusColor(status: TreeLine['status']): string {
+  if (status === 'asking') return 'suggestion'
+  if (status === 'queued') return 'merged'
+  if (status === 'waiting') return 'warning'
+  if (status === 'failed') return 'error'
+  if (status === 'running') return 'success'
+  return 'inactive'
 }
 
 function catTotal(loops: LoopStats[], cats: Category[]): number {
@@ -48,7 +58,7 @@ function catTotal(loops: LoopStats[], cats: Category[]): number {
 export function statusLine(s: Stats, now: number): string {
   const loops = [...s.loops.values()]
   const subs = loops.filter(l => l.id !== MAIN)
-  const thinking = loops.reduce((a, l) => a + l.phases.thinking.ms, 0)
+  const thinking = loops.reduce((a, l) => a + l.phases.waiting.ms + l.phases.thinking.ms + l.phases.writing.ms + l.phases.toolArgs.ms, 0)
   const main = s.loops.get(MAIN)
   const parts = [`⏱ ${short(main ? lifeOf(main, now) : 0)}`, `🧠 ${short(thinking)}`]
   if (subs.length) {
@@ -61,7 +71,7 @@ export function statusLine(s: Stats, now: number): string {
   }
   add('🚦', ['gate'])
   add('🧪', ['tests'])
-  add('🗄️', ['db'])
+  add('💾', ['db'])
   add('🌿', ['git', 'gh'])
   const waits = [...s.queued.values()].reduce((a, b) => a + b.calls, 0)
   if (waits) parts.push(`🔒 ${waits} queued`)
