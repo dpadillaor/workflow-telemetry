@@ -47,4 +47,12 @@ test('en la cola del semáforo el agente sale «queued» y ese tiempo no cuenta'
   expect(writes).toBe(2)
   expect(await paneText($, /Queued \(lock\) \d/)).toBeUndefined()
   expect(await paneText($, /^\d+:\d\d$/)).toBe('0:00')
+
+  // En Calls, su duración tampoco lleva la cola: décimas, no 1.6s.
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'tab:calls' })
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  await ui.unmount()
+  const row = all.slice(all.indexOf('pnpm verify'))
+  expect(row[1]).toMatch(/^0\.[0-2]s$/)
 })

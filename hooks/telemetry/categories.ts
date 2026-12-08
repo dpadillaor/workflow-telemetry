@@ -50,8 +50,6 @@ type CategorySpec = {
   patterns?: readonly string[]
   /** Herramientas (no Bash) que caen aquí. */
   tools?: (tool: string) => boolean
-  /** Si la línea lista al lado lo que más tiempo comió; Thinking no, es una sola cosa. */
-  hideDetail?: boolean
 }
 
 export type CategoryDef = CategorySpec & {
@@ -105,7 +103,7 @@ const TABLE: readonly CategorySpec[] = [
   { id: 'web', label: '🌐 Web', tools: t => t === 'WebFetch' || t === 'WebSearch' || t === 'web-fetch' },
   { id: 'skills', label: '🧩 Skills/MCP', tools: t => t === 'Skill' || t.startsWith('mcp__') },
   { id: 'otherTools', label: '🔧 Other tools' },
-  { id: 'thinking', label: '🧠 Thinking', hideDetail: true },
+  { id: 'thinking', label: '🧠 Thinking' },
 ]
 
 /** La tabla, ya en orden de prioridad. */

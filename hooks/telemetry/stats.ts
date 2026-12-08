@@ -1,7 +1,15 @@
 // Contadores en memoria. Un "loop" es el agente principal o un subagente.
 // Cómo se llama cada uno en pantalla está en names.ts.
 
-export type Bucket = { ms: number; calls: number }
+import { newCallRecord } from './calls'
+import type { CallRecord } from './calls'
+
+/**
+ * `maxMs` y `wallMs`: en una herramienta, la llamada más lenta y la suma de lo que tardó cada una
+ * (pared, sin la cola del semáforo). `ms` reparte el tiempo entre las llamadas en paralelo; la
+ * media de una llamada es `wallMs / calls`. Dos números por clave, así que la memoria sigue acotada.
+ */
+export type Bucket = { ms: number; calls: number; maxMs?: number; wallMs?: number }
 /** `fileWrite`: Claude generando el contenido de un Edit/Write (escribir ficheros). */
 /** `pythonWrite`: Claude generando un comando que ejecuta Python (un script que hace de editor). */
 export type Phase = 'waiting' | 'thinking' | 'writing' | 'toolArgs' | 'fileWrite' | 'pythonWrite'
@@ -56,6 +64,12 @@ export type LoopStats = {
   contextTokens?: number
   /** Salida total: la suma de lo que generaron sus peticiones. Ausente sin datos. */
   outputTokens?: number
+  /** Peticiones al modelo que llegaron a dar respuesta (trozo `stop` o resultado). */
+  requests: number
+  /** De ellas, las que trajeron razonamiento (al menos un trozo `thinking`, aunque vacío). */
+  reasoned: number
+  /** Tiempo total en la cola del semáforo (la unión de sus esperas), sin la que está en curso. */
+  queuedMs: number
 }
 
 /** Los tokens de una petición, tal como los da la API (ModelUsage). */
@@ -70,6 +84,8 @@ export type Stats = {
   /** Título de la sesión (/rename o el que pone Claude Code): el nombre de main. */
   title?: string
   loops: Map<string, LoopStats>
+  /** Las llamadas de la sesión: las últimas y las más lentas (calls.ts). Un /clear las vacía. */
+  calls: CallRecord
 }
 
 export const MAIN = 'main'
@@ -84,7 +100,7 @@ const emptyPhases = (): Record<Phase, Bucket> => ({
 })
 
 export function newStats(now: number): Stats {
-  const s: Stats = { loops: new Map() }
+  const s: Stats = { loops: new Map(), calls: newCallRecord() }
   loopOf(s, undefined, now)
   return s
 }
@@ -96,6 +112,7 @@ export function loopOf(s: Stats, agentId: string | undefined, now = 0): LoopStat
     l = {
       id, status: 'running', lifeMs: 0, waiting: 0, asking: 0, queuing: 0, pausedMs: 0,
       inFlight: new Map(), flightSeq: 0, flightAt: now, phases: emptyPhases(), tools: new Map(),
+      requests: 0, reasoned: 0, queuedMs: 0,
     }
     s.loops.set(id, l)
   }
@@ -189,6 +206,17 @@ export function waitFor(l: LoopStats, now: number, isStart: boolean): void {
   })
 }
 
+/** Tiempo total en la cola del semáforo hasta `now`, contando la espera en curso. */
+export function queuedAt(l: LoopStats, now: number): number {
+  return l.queuedMs + (l.queueStartedAt !== undefined ? Math.max(0, now - l.queueStartedAt) : 0)
+}
+
+/** Una petición al modelo dio respuesta; `isReasoned` si trajo razonamiento. */
+export function countRequest(l: LoopStats, isReasoned: boolean): void {
+  l.requests++
+  if (isReasoned) l.reasoned++
+}
+
 /** Empieza o termina una espera en la cola del semáforo (puede haber varias a la vez). */
 export function queueFor(l: LoopStats, now: number, isStart: boolean): void {
   pause(l, now, () => {
@@ -197,7 +225,10 @@ export function queueFor(l: LoopStats, now: number, isStart: boolean): void {
       return
     }
     l.queuing = Math.max(0, l.queuing - 1)
-    if (l.queuing === 0) l.queueStartedAt = undefined
+    if (l.queuing === 0 && l.queueStartedAt !== undefined) {
+      l.queuedMs += now - l.queueStartedAt
+      l.queueStartedAt = undefined
+    }
   })
 }
 
@@ -246,6 +277,14 @@ export function toolStart(l: LoopStats, key: string, now: number): number {
   const id = ++l.flightSeq
   l.inFlight.set(id, key)
   return id
+}
+
+/** Anota la duración de pared de una llamada en su clave: la suma (para la media) y la más lenta. */
+export function noteCall(tools: Map<string, Bucket>, key: string, ms: number): void {
+  const b = tools.get(key)
+  if (!b) return
+  b.wallMs = (b.wallMs ?? 0) + ms
+  if (ms > (b.maxMs ?? 0)) b.maxMs = ms
 }
 
 /** Una herramienta acaba: se lleva su parte del último tramo y cuenta una llamada. */

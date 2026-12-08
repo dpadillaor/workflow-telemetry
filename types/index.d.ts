@@ -7,8 +7,6 @@ export type TreeNode = {
   /** En un agente: su id (`main` o el del subagente), con el que se pliega en el panel. */
   id?: string
   label: string
-  /** En una categoría: los comandos o herramientas que más tiempo comieron. */
-  detail: string
   ms: number
   status?: Status
   /** En un agente: familia, versión y esfuerzo abreviados («Son-5.5-Med»). */
@@ -19,8 +17,41 @@ export type TreeNode = {
   queuedMs?: number
   /** En un agente con datos: su contexto actual y su salida total, en tokens. */
   tokens?: Tokens
+  /** En una categoría de verdad (no «More» ni «Overhead»): su id, con el que se despliega. */
+  category?: string
+  /** En una categoría: sus llamadas a herramientas (la columna `×N`); ausente si no se cuentan (Thinking). */
+  calls?: number
+  /** En Thinking: de esas peticiones, las que trajeron razonamiento (`×42/25`). */
+  reasoned?: number
+  /** En Thinking: tiempo medio por petición. */
+  avgMs?: number
+  /** En una categoría: su desglose, de más a menos tiempo (lo que se ve al desplegarla). */
+  parts?: Part[]
   children: TreeNode[]
 }
+
+/**
+ * Una parte de una categoría: una herramienta o comando (`pnpm vitest`, `Read`) o una fase del modelo.
+ * `wallMs`: lo que tardaron sus llamadas sumado (sin repartir entre las paralelas); la media sale de ahí.
+ */
+export type Part = { name: string; ms: number; calls?: number; maxMs?: number; wallMs?: number }
+
+/** Un grupo de la pestaña Groups: una categoría sumada de todos los agentes, con todas sus partes. */
+export type Group = {
+  /** Emoji y nombre, como en el árbol. */
+  label: string
+  ms: number
+  /** Fracción del tiempo de la sesión (la suma de los agentes, sin pausas). */
+  share: number
+  calls?: number
+  /** En Thinking: cuántas peticiones razonaron, y el tiempo medio por petición. */
+  reasoned?: number
+  avgMs?: number
+  parts: Part[]
+}
+
+/** La pestaña Groups: sus grupos, de más a menos tiempo, y la salida total en tokens. */
+export type GroupsView = { groups: Group[]; output?: number }
 
 /** Tokens de un agente: `context` el de su última petición, `output` la suma de todas. */
 export type Tokens = { context?: number; output?: number }
@@ -36,7 +67,6 @@ export type TreeLine = {
   /** En un agente: su id. */
   id?: string
   label: string
-  detail: string
   ms: number
   /** Fracción del tiempo del padre. */
   share: number
@@ -45,6 +75,13 @@ export type TreeLine = {
   askingMs?: number
   queuedMs?: number
   tokens?: Tokens
+  category?: string
+  calls?: number
+  reasoned?: number
+  avgMs?: number
+  parts?: Part[]
+  /** En una categoría: el id del agente al que pertenece. */
+  owner?: string
   /** Profundidad del agente: 0 main, 1 sus hijos… */
   depth: number
 }
@@ -53,9 +90,28 @@ export type TelemetryView = {
   lines: TreeLine[]
 }
 
+/** Una llamada tal como sale en Calls o Slowest. */
+export type CallRow = {
+  /** Inicio, en hora de reloj. */
+  at: number
+  /** El nombre del agente que la hizo y su modelo abreviado (para el color). */
+  agent: string
+  model?: string
+  /** El emoji de su categoría. */
+  icon: string
+  label: string
+  ms: number
+}
+
+/** La pestaña del panel. */
+export type PanelView = 'tree' | 'calls' | 'slowest' | 'groups'
+
 declare module 'claude-code' {
   interface PluginState {
-    /** Los agentes plegados en el panel (por id): hasta un /clear. */
-    'workflow-telemetry': { collapsed: string[] }
+    /**
+     * `collapsed`: los agentes plegados (por id). `expanded`: las categorías desplegadas
+     * (`<agente>|<categoría>`). `view`: la pestaña. Todo hasta un /clear.
+     */
+    'workflow-telemetry': { collapsed: string[]; expanded: string[]; view: PanelView }
   }
 }

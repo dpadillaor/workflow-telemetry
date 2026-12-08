@@ -6,9 +6,11 @@ import type { AgentInfo, EngineInterface, On } from 'claude-code'
 
 import { engineFiles, projectConfig } from '../project-config'
 import type { ProjectSource } from '../project-config'
+import { repoRootOf } from '../paths'
 import { SUBAGENT_TOOLS } from '../tools'
-import { PANE_ID, PANE_TITLE, renderPane, resetCollapsed } from '../ui/pane'
-import { categoryRules, toolKey } from './categories'
+import { PANE_ID, PANE_TITLE, renderPane, resetPanel } from '../ui/pane'
+import { callLabel, recordCall } from './calls'
+import { categoryOfTool, categoryRules, toolKey } from './categories'
 import type { CategoryRules } from './categories'
 import { classifyBash } from './classify'
 import { labelOf, promptHead } from './names'
@@ -16,15 +18,18 @@ import { endPermissionAsk, registerPermissionPause } from './permission-pause'
 import { PhaseTracker } from './phases'
 import { changed, publish } from './state'
 import type { Telemetry } from './state'
-import { MAIN, addPhase, closeOpenPhase, addUsage, askFor, isLive, loopOf, newStats, queueFor, toolEnd, toolStart, waitFor } from './stats'
+import { MAIN, addPhase, closeOpenPhase, addUsage, askFor, countRequest, isLive, loopOf, newStats, noteCall, queueFor, queuedAt, toolEnd, toolStart, waitFor } from './stats'
 import type { LoopStats, LoopStatus } from './stats'
 import { sessionTitle } from './title'
-import { buildView } from './view'
+import { buildCalls, buildGroups, buildSlowest, buildView } from './view'
 
 export { createTelemetry } from './state'
 export type { Telemetry } from './state'
 
 const COMMAND = 'timings'
+
+/** La raíz del repo de la sesión, para las rutas relativas del registro de llamadas. */
+const rootOf = (t: Telemetry): string | undefined => (t.startCwd ? repoRootOf(t.startCwd) : undefined)
 /** Cada cuánto se mira si el panel debe redibujarse y se sincroniza la lista de agentes. */
 const TICK_MS = 2000
 /**
@@ -180,7 +185,15 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     // Si se dibuja es que está abierto, lo abriera quien lo abriera (el engine al reanudar, otro plugin):
     // sin esto quedaría congelado, porque solo /timings y el arranque lo marcan como abierto.
     t.paneOpen = true
-    return renderPane($, e, buildView(t.stats, performance.now()))
+    const now = performance.now()
+    // Cada pestaña se construye solo si es la que se ve.
+    return renderPane($, e, {
+      tree: () => buildView(t.stats, now),
+      calls: limit => buildCalls(t.stats, limit),
+      callCount: () => t.stats.calls.log.items.length,
+      slowest: () => buildSlowest(t.stats),
+      groups: () => buildGroups(t.stats, now),
+    })
   })
 
   // Con el panel cerrado no se redibuja nada.
@@ -196,7 +209,7 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
       t.stats = newStats(performance.now())
       t.permissionAsks.clear()
       t.titleTries = 0
-      await resetCollapsed($).catch(() => undefined)
+      await resetPanel($).catch(() => undefined)
       changed($, t, true)
     }
     return next(e)
@@ -291,13 +304,26 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     )
     // Los tokens de la petición: del trozo `stop` (la respuesta acabó entera) o, si no llegó, del resultado.
     let isCounted = false
+    // La petición cuenta una vez, al dar respuesta (el trozo `stop` o el resultado); razonó si llegó
+    // algún trozo `thinking`. Una petición cortada antes no cuenta.
+    let isAnswered = false
+    let isReasoned = false
+    const answered = () => {
+      if (isAnswered) return
+      isAnswered = true
+      countRequest(loop, isReasoned)
+    }
     try {
       for (;;) {
         const r = await stream.next()
         if (r.done) {
           if (!isCounted && r.value.usage) addUsage(loop, r.value.usage)
+          // Sin `stop` ni tokens en el resultado no hubo respuesta (cortada o error): no cuenta.
+          if (r.value.usage) answered()
           return r.value
         }
+        if (r.value.kind === 'thinking') isReasoned = true
+        if (r.value.kind === 'stop') answered()
         if (r.value.kind === 'stop' && r.value.usage && !isCounted) {
           addUsage(loop, r.value.usage)
           isCounted = true
@@ -341,13 +367,24 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     if (isWait || isAsk) changed($, t, true)
     // Las herramientas de un mismo lote corren a la vez: se reparten el tiempo de pared, no lo suman.
     const bash = e.tool === 'Bash' ? classifyBash(e.command, categoryRules((await projectConfig(engineFiles($), project)).categories)) : undefined
-    const flight = isWait || isAsk ? undefined : toolStart(loop, toolKey(e.tool, bash), start)
+    const key = toolKey(e.tool, bash)
+    const flight = isWait || isAsk ? undefined : toolStart(loop, key, start)
+    const startedAt = Date.now()
+    // La espera en la cola del semáforo (va por dentro) no es de la llamada: se resta de su duración.
+    const queuedBefore = queuedAt(loop, start)
     try {
       return await next(e)
     } finally {
-      if (isWait) waitFor(loop, performance.now(), false)
-      else if (isAsk) askFor(loop, performance.now(), false)
-      else if (flight !== undefined) toolEnd(loop, flight, performance.now())
+      const end = performance.now()
+      if (isWait) waitFor(loop, end, false)
+      else if (isAsk) askFor(loop, end, false)
+      else if (flight !== undefined) {
+        toolEnd(loop, flight, end)
+        const ms = Math.max(0, end - start - (queuedAt(loop, end) - queuedBefore))
+        // Para Groups, la suma y la más lenta de su clave; para Calls y Slowest, un push y como mucho una inserción en 20.
+        noteCall(loop.tools, key, ms)
+        recordCall(t.stats.calls, { agentId: loop.id, at: startedAt, ms, label: callLabel(e.tool, e as Record<string, unknown>, rootOf(t)), category: bash?.category ?? categoryOfTool(e.tool) })
+      }
       changed($, t)
     }
   })

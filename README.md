@@ -11,21 +11,29 @@ Mod de Claude Code que junta tres cosas para flujos con varios agentes en parale
 - **Panel «Timings» a la derecha** (se abre solo al empezar si el terminal es ancho; `/timings` lo abre siempre; `ctrl+x` cambia de panel). Un árbol: cada agente con sus categorías de tiempo sangradas debajo y, colgando con `├─▶`, los subagentes que lanzó; un punto de color con su estado; modelo y esfuerzo con un color por familia; tiempo, y en las categorías % del agente y barra, en columnas alineadas:
 
   ```
-  ▾ ● 🤖 main                        4:00  Son-5.5-Med
-  │   🧠 Thinking                               1:50   46%  ████░░░░
-  │   📝 Writing  Edit ×6, Write ×2             1:25   35%  ███░░░░░
-  │   🔧 Other  claude ×3                       0:12    5%  ░░░░░░░░
-  │   · More (2)  🌿 Git, 🐙 GitHub (gh)          0:01    0%
-  │   🔩 Overhead  engine between steps         0:32   13%  █░░░░░░░
+  ▾ ● 🤖 main                        Calls    4:00  Son-5.5-Med
+  │   🧠 Thinking                   42·25✦    1:50   46%  ████░░░░
+  │   📝 Writing                         8    1:25   35%  ███░░░░░
+  │   🔧 Other                           3    0:12    5%  ░░░░░░░░
+  │   · More (2)                                0:01    0%
+  │   🔩 Overhead                               0:32   13%  █░░░░░░░
   │
-  └─▶ ▾ ● 🤖 Build X  general-purpose    0:10  Hak-5.5
-          🔧 Other  sleep ×2                    0:05   50%  ████░░░░
+  └─▶ ▾ ● 🤖 Build X                     0:10  Hak-5.5
+          🔧 Other                       2    0:05   50%  ████░░░░
   ```
 
   El tiempo de un agente es el de sus turnos (cuando está trabajando), no el reloj, así que sus líneas suman su tiempo: Claude (`🧠 Thinking`), escribir ficheros (`📝 Writing`), herramientas agrupadas por categoría, `· More (N)` para lo que redondea a 0 % y `🔩 Overhead` para el engine entre pasos (hooks, permisos, preparar la petición). Mientras un agente espera a un subagente su cronómetro se pausa (punto amarillo): ese tiempo es del hijo. El punto de cada agente da su estado por color: verde trabajando, amarillo esperando a un subagente, azul esperando a que contestes (con cuánto lleva esperando al lado, sin contar en su tiempo), gris terminado, rojo falló. Agentes sin % ni barra: no son una parte del tiempo del padre.
   Nombre de un subagente: su `name`, si no su descripción, si no el tipo y las primeras palabras de su prompt.
   Bajo las categorías de cada agente, sin etiqueta, sus tokens: `≡` el contexto actual (la entrada de su última petición; tras compactar, el tamaño compactado) y `↓` su salida total, en el color de su modelo. Tras una recarga del mod, los subagentes recuperan sus totales del engine; main vuelve a contar desde su siguiente petición.
-  Cada fila de agente se pliega y despliega al pulsarla (clic, o Enter con el panel enfocado y la fila seleccionada): plegado (`▸`) deja solo su línea, sin sus categorías ni sus subagentes. Por defecto todo está desplegado (`▾`); lo plegado se mantiene hasta un `/clear`.
+  Cada categoría lleva, justo antes del tiempo, el número de sus llamadas a herramientas, en una columna que titula `Calls` en la fila de main (solo ahí: repetido en cada subagente le quitaría sitio a su nombre; y mientras main te espera o espera un lock, cede el sitio al aviso). En 🧠 Thinking, `42·25✦`: las peticiones al modelo que dieron respuesta (llegó su `stop` o su resultado; una cortada antes no cuenta) y, atenuadas con `✦`, cuántas trajeron razonamiento (la leyenda añade `✦ reasoned` cuando se ve alguna); tras una recarga empiezan de cero (el engine no dice cuáles razonaron). 🔩 Overhead no lleva número. En un panel estrecho, si al nombre no le queda sitio se quitan primero la barra y luego las llamadas (y su título): ninguna fila pasa a dos líneas. Al pulsar su línea se despliega (por defecto están plegadas): debajo, atenuadas, sus 5 partes que más tiempo comieron (el comando o la herramienta, sus llamadas y tiempo; en Thinking sus fases: Waiting for API, Reasoning, Text, Tool args; en Writing y Python también la generación) y `More (N)` con el resto; en Thinking, primero `42 requests · 25 reasoned · avg 11s` (la media es su tiempo entre sus peticiones: lo que tarda el modelo, sin las herramientas).
+  Arriba, unas pestañas: `Tree │ Calls │ Slowest │ Groups` (en un panel estrecho, `Tree│Calls│Slow│Grp`). La activa va en negrita y subrayada; un `/clear` vuelve a Tree. Cada pestaña se calcula solo al dibujarla, y con el panel cerrado ninguna.
+  - **Tree**: el árbol de arriba.
+  - **Calls**: las últimas llamadas de todos los agentes, la más reciente arriba: hora `HH:MM`, agente (en el color de su modelo), emoji de la categoría, qué fue (el comando recortado, la ruta relativa al repo o la herramienta) y su duración de pared sin la espera en la cola del semáforo. Se ven las que caben en el alto del panel.
+  - **Slowest**: las 20 llamadas más lentas de la sesión, de mayor a menor.
+  - **Groups**: cada categoría sumada de todos los agentes, de más a menos tiempo: una cabecera con sus llamadas (Thinking, `N·M✦` y al lado `N requests · M reasoned · avg X` en lo que quepa), tiempo, % de la sesión (todas suman el 100 %, sin las pausas; Overhead sin número) y la barra si cabe; debajo, sangradas y atenuadas, todas sus partes (la misma de varios agentes, una sola) con llamadas, tiempo, `avg` (lo que tarda de media una llamada, de pared: 3 Read en paralelo de 3 s dan `avg 3.0s`) y `max` (la llamada más lenta), ambos sin la cola del semáforo; de una hora en adelante los tiempos de las partes, `avg` y `max` van sin segundos (`1h02`); al pie `↓` la salida total en tokens. Sin regla de `More`. Si no cabe, se quitan primero `max`, luego `avg` y luego el %; si no cabe en alto, se ven las de arriba, `… N more` y la `↓` (en Calls y Slowest, igual: `… N more` en la última fila). Para `avg` y `max` se guardan dos números por parte distinta, acotados como los propios contadores.
+
+  Se guardan las últimas 200 llamadas de la sesión en un único buffer circular y las 20 más lentas en una lista ordenada: registrar una llamada es un push y, como mucho, una inserción en 20. Las etiquetas se ven tal cual, igual que en la conversación, y solo viven en memoria (como mucho 120 caracteres).
+  Cada fila de agente se pliega y despliega al pulsarla (clic, o Enter con el panel enfocado y la fila seleccionada): plegado (`▸`) deja solo su línea, sin sus categorías ni sus subagentes. Por defecto todo está desplegado (`▾`); lo plegado, las categorías desplegadas y la pestaña se mantienen hasta un `/clear`.
 - Los tiempos solo vuelven a cero con `/clear` (o al recargar el mod).
 
 La auto-aprobación y el semáforo funcionan por debajo y no salen en el panel; el semáforo avisa con un toast cuando un agente espera en cola.
@@ -44,6 +52,7 @@ Lo propio de un repo (su quality gate, sus scripts de base de datos, qué comand
 ```
 
 - `locks`: nombre libre del grupo (letras, cifras, `-`, `_`, `.`) → patrones. Un comando toma el lock del primer grupo que lo reconoce: primero los del fichero, en su orden; luego `deps`.
+- Para clasificar un comando y buscar su lock se leen sus primeros 8.000 caracteres (con miles de tuberías, leerlo entero se notaría): lo que decide la categoría o el lock va casi siempre al principio; lo que empiece después del corte no cuenta.
 - `categories`: categoría → patrones. Ids: `gate`, `tests`, `db`, `types`, `lint`, `format`, `deps`, `gh`, `git`, `python`, `writing`, `read`, `other`. Un patrón del proyecto gana a la clasificación por nombre de ese segmento; entre segmentos manda la prioridad de siempre. El detalle (`check.sh --fast`, `pnpm db:migrate`) son las palabras del comando que cubrió el patrón más largo.
 - Se lee de la raíz del repo principal (también desde un worktree) al empezar la sesión; después, como mucho cada 3 s se mira su `stat` y solo se relee si cambió.
 - Un fichero inválido (JSON roto o tipos que no son listas de textos) se ignora entero y se avisa con un toast, una vez por versión del fichero. Las claves desconocidas (arriba o una categoría que no existe) se avisan igual y se ignoran; el resto se usa.

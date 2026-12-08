@@ -1,10 +1,10 @@
 // Árbol de agentes: cada agente con sus categorías de tiempo y, colgando,
 // los subagentes que lanzó. Puro: lo usa el panel.
 
-import type { Status, TreeLine, TreeNode } from '../../types'
+import type { Group, GroupsView, Part, Status, TreeLine, TreeNode } from '../../types'
 import { categoryDef, parseToolKey } from './categories'
 import type { CategoryId } from './categories'
-import { kindOf, modelTag, nameOf } from './names'
+import { modelTag, nameOf } from './names'
 import { MAIN, lifeOf, phasesAt, toolsAt } from './stats'
 import type { Bucket, LoopStats, Phase, Stats } from './stats'
 
@@ -16,7 +16,17 @@ const MIN_SHARE = 0.005
  * (generar el contenido de un fichero o un script) suman a la línea pero no se nombran.
  */
 type Leaf = { name: string; b: Bucket; listed: boolean }
-type Cat = { id: CategoryId; ms: number; leaves: Leaf[] }
+export type Cat = { id: CategoryId; ms: number; leaves: Leaf[] }
+
+/** Cómo se llama cada fase del modelo en el desglose de su categoría. */
+const PHASE_LABEL: Record<Phase, string> = {
+  waiting: 'Waiting for API',
+  thinking: 'Reasoning',
+  writing: 'Text',
+  toolArgs: 'Tool args',
+  fileWrite: 'Generating content',
+  pythonWrite: 'Generating script',
+}
 
 /** Dónde suma cada fase del modelo: todo lo que tarda Claude en sus servidores es Thinking, salvo escribir ficheros o scripts. */
 const PHASE_CATEGORY: Record<Phase, CategoryId> = {
@@ -31,7 +41,7 @@ const PHASE_CATEGORY: Record<Phase, CategoryId> = {
 }
 
 /** Las categorías del agente a la hora `now`: lo apuntado más lo que va en curso (la fase abierta, las herramientas en vuelo). */
-function categories(l: LoopStats, now: number): Cat[] {
+export function categories(l: LoopStats, now: number): Cat[] {
   const cats = new Map<CategoryId, Cat>()
   const put = (id: CategoryId, leaf: Leaf) => {
     if (leaf.b.ms <= 0) return
@@ -41,7 +51,7 @@ function categories(l: LoopStats, now: number): Cat[] {
     cats.set(id, c)
   }
   const phases = phasesAt(l, now)
-  for (const p of Object.keys(PHASE_CATEGORY) as Phase[]) put(PHASE_CATEGORY[p], { name: p, b: phases[p], listed: false })
+  for (const p of Object.keys(PHASE_CATEGORY) as Phase[]) put(PHASE_CATEGORY[p], { name: PHASE_LABEL[p], b: phases[p], listed: false })
   for (const [key, b] of toolsAt(l, now)) {
     const { category, leaf } = parseToolKey(key)
     // Sin categoría: su tiempo es de un subagente, que ya lo cuenta.
@@ -50,15 +60,38 @@ function categories(l: LoopStats, now: number): Cat[] {
   return [...cats.values()].sort((a, b) => b.ms - a.ms)
 }
 
-/** «check.sh --fast ×4, pnpm verify ×1»: los dos que más tiempo comieron. */
-function topOf(c: Cat): string {
-  if (categoryDef(c.id).hideDetail) return ''
-  return c.leaves
-    .filter(x => x.listed)
+/**
+ * El número de la columna `×N` de una categoría: sus llamadas a herramientas. Thinking no lleva
+ * (qué cuenta ahí está por decidir): este es el único sitio donde enchufarlo.
+ */
+export type Count = { calls?: number; reasoned?: number }
+
+/**
+ * El número de la columna `×N`: en Thinking, las peticiones al modelo y cuántas trajeron
+ * razonamiento (`×42/25`); en las demás, sus llamadas a herramientas.
+ */
+/** Las peticiones al modelo y cuántas razonaron: las de un agente o la suma de todos. */
+export type Requests = { requests: number; reasoned: number }
+
+export function countOf(c: Cat, l: Requests): Count {
+  if (c.id === 'thinking') return l.requests > 0 ? { calls: l.requests, reasoned: l.reasoned } : {}
+  return { calls: c.leaves.reduce((n, x) => n + (x.listed ? x.b.calls : 0), 0) }
+}
+
+/**
+ * Lo que tarda de media cada petición: el tiempo de Thinking (esperar a la API, razonar, escribir
+ * texto y argumentos: todo lo que tarda el modelo) entre las peticiones. El tiempo del agente no:
+ * incluye herramientas, que no son de la petición.
+ */
+export function averageOf(c: Cat, l: Requests): number | undefined {
+  return c.id === 'thinking' && l.requests > 0 ? c.ms / l.requests : undefined
+}
+
+/** El desglose de una categoría, de más a menos tiempo: herramientas con sus llamadas, fases sin ellas. */
+export function partsOf(c: Cat): Part[] {
+  return [...c.leaves]
     .sort((a, b) => b.b.ms - a.b.ms)
-    .slice(0, 2)
-    .map(x => (x.b.calls ? `${x.name} ×${x.b.calls}` : x.name))
-    .join(', ')
+    .map(x => (x.listed ? { name: x.name, ms: x.b.ms, calls: x.b.calls, maxMs: x.b.maxMs, wallMs: x.b.wallMs } : { name: x.name, ms: x.b.ms }))
 }
 
 /** Sigue vivo: trabajando o en pausa (esperando a un subagente, a ti o a un lock); va arriba. */
@@ -88,41 +121,50 @@ function childrenIndex(s: Stats): Children {
   return byParent
 }
 
-function agentNode(s: Stats, l: LoopStats, now: number, byParent: Children): TreeNode {
-  const ms = lifeOf(l, now)
-  const kids = byParent.get(l.id) ?? []
-  const cats = categories(l, now)
+/**
+ * Las líneas de categoría de un tiempo `ms`: las que salen al 1 % o más, `More` con el resto y
+ * `Overhead` con lo que no es ni el modelo ni una herramienta, para que sumen `ms`.
+ */
+function categoryNodes(cats: Cat[], ms: number, req: Requests): TreeNode[] {
   const shown = cats.filter(c => c.ms > 0 && c.ms >= ms * MIN_SHARE)
   const hidden = cats.filter(c => !shown.includes(c))
-  const children: TreeNode[] = shown.map(c => ({ kind: 'cat', label: categoryDef(c.id).label, detail: topOf(c), ms: c.ms, children: [] }))
+  const children: TreeNode[] = shown.map(c => ({
+    kind: 'cat', category: c.id, label: categoryDef(c.id).label, ms: c.ms, ...countOf(c, req), avgMs: averageOf(c, req), parts: partsOf(c), children: [],
+  }))
   const restMs = hidden.reduce((a, c) => a + c.ms, 0)
-  if (restMs > 0) children.push({ kind: 'cat', label: `· More (${hidden.length})`, detail: hidden.map(c => categoryDef(c.id).label).join(', '), ms: restMs, children: [] })
+  if (restMs > 0) children.push({ kind: 'cat', label: `· More (${hidden.length})`, ms: restMs, children: [] })
   // Lo que no es ni el modelo ni una herramienta (el engine entre pasos, hooks…),
   // para que las líneas de un agente sumen su tiempo. La espera a subagentes no cuenta: su cronómetro se pausa.
   const counted = cats.reduce((a, c) => a + c.ms, 0)
   const overhead = ms - counted
   // Misma regla que las demás líneas: se ve si en pantalla sale al 1 % o más.
-  if (overhead > 0 && overhead >= ms * MIN_SHARE) children.push({ kind: 'cat', label: '🔩 Overhead', detail: 'engine between steps', ms: overhead, children: [] })
+  if (overhead > 0 && overhead >= ms * MIN_SHARE) children.push({ kind: 'cat', label: '🔩 Overhead', ms: overhead, children: [] })
+  return children
+}
+
+function agentNode(s: Stats, l: LoopStats, now: number, byParent: Children): TreeNode {
+  const ms = lifeOf(l, now)
+  const kids = byParent.get(l.id) ?? []
+  const children = categoryNodes(categories(l, now), ms, l)
   const subs = kids
     .map(k => agentNode(s, k, now, byParent))
     .sort((a, b) => isActive(a) === isActive(b) ? b.ms - a.ms : isActive(a) ? -1 : 1)
   const askingMs = l.askStartedAt !== undefined ? now - l.askStartedAt : undefined
   const queuedMs = l.queueStartedAt !== undefined ? now - l.queueStartedAt : undefined
   const tokens = l.contextTokens !== undefined || l.outputTokens !== undefined ? { context: l.contextTokens, output: l.outputTokens } : undefined
-  return { kind: 'agent', id: l.id, label: nameOf(l, s.title), detail: kindOf(l), ms, status: statusOf(l), model: modelTag(l), askingMs, queuedMs, tokens, children: [...children, ...subs] }
+  return { kind: 'agent', id: l.id, label: nameOf(l, s.title), ms, status: statusOf(l), model: modelTag(l), askingMs, queuedMs, tokens, children: [...children, ...subs] }
 }
 
 export function buildTree(s: Stats, now: number): TreeNode {
   return agentNode(s, s.loops.get(MAIN) ?? [...s.loops.values()][0]!, now, childrenIndex(s))
 }
 
-function lineOf(node: TreeNode, branch: string, parentMs: number, depth: number): TreeLine {
+function lineOf(node: TreeNode, branch: string, parentMs: number, depth: number, owner?: string): TreeLine {
   return {
     branch,
     kind: node.kind,
     id: node.id,
     label: node.label,
-    detail: node.detail,
     ms: node.ms,
     share: parentMs > 0 ? Math.min(1, node.ms / parentMs) : 0,
     status: node.status,
@@ -130,6 +172,12 @@ function lineOf(node: TreeNode, branch: string, parentMs: number, depth: number)
     askingMs: node.askingMs,
     queuedMs: node.queuedMs,
     tokens: node.tokens,
+    category: node.category,
+    calls: node.calls,
+    reasoned: node.reasoned,
+    avgMs: node.avgMs,
+    parts: node.parts,
+    owner,
     depth,
   }
 }
@@ -144,8 +192,8 @@ export function flatten(node: TreeNode, branch = '', inner = '', depth = 0, pare
   const subs = node.children.filter(c => c.kind === 'agent')
   const rail = subs.length > 0 ? '│   ' : '    '
   const out = [lineOf(node, branch, parentMs, depth)]
-  for (const c of cats) out.push(lineOf(c, inner + rail, node.ms, depth))
-  if (node.tokens) out.push({ ...lineOf(node, inner + rail, node.ms, depth), kind: 'tokens', id: undefined, label: '', detail: '', ms: 0, share: 0, status: undefined })
+  for (const c of cats) out.push(lineOf(c, inner + rail, node.ms, depth, node.id))
+  if (node.tokens) out.push({ ...lineOf(node, inner + rail, node.ms, depth), kind: 'tokens', id: undefined, label: '', ms: 0, share: 0, status: undefined })
   subs.forEach((sub, i) => {
     const isLast = i === subs.length - 1
     out.push({ ...GAP, branch: `${inner}│` })
@@ -154,4 +202,53 @@ export function flatten(node: TreeNode, branch = '', inner = '', depth = 0, pare
   return out
 }
 
-const GAP: TreeLine = { branch: '', kind: 'gap', label: '', detail: '', ms: 0, share: 0, depth: 0 }
+const GAP: TreeLine = { branch: '', kind: 'gap', label: '', ms: 0, share: 0, depth: 0 }
+
+/**
+ * La pestaña Groups: cada categoría sumada de todos los agentes, con todas sus partes (la misma parte
+ * de varios agentes, una sola: tiempo y llamadas sumados, la más lenta de todas), sobre el tiempo de
+ * la sesión (la suma de los agentes, sin pausas; con `Overhead`, suman el 100 %). Sin regla de `More`.
+ * Se calcula al dibujar, sin guardar nada.
+ */
+export function buildGroupsView(s: Stats, now: number): GroupsView {
+  const merged = new Map<CategoryId, Cat>()
+  const req: Requests = { requests: 0, reasoned: 0 }
+  let total = 0
+  let output: number | undefined
+  for (const l of s.loops.values()) {
+    total += lifeOf(l, now)
+    req.requests += l.requests
+    req.reasoned += l.reasoned
+    if (l.outputTokens !== undefined) output = (output ?? 0) + l.outputTokens
+    for (const c of categories(l, now)) {
+      const m = merged.get(c.id)
+      if (m) {
+        m.ms += c.ms
+        m.leaves.push(...c.leaves)
+      } else merged.set(c.id, { id: c.id, ms: c.ms, leaves: [...c.leaves] })
+    }
+  }
+  const share = (ms: number) => (total > 0 ? Math.min(1, ms / total) : 0)
+  const groups: Group[] = [...merged.values()].map(c => ({
+    label: categoryDef(c.id).label, ms: c.ms, share: share(c.ms), ...countOf(c, req), avgMs: averageOf(c, req), parts: mergeParts(partsOf(c)),
+  }))
+  const overhead = total - [...merged.values()].reduce((a, c) => a + c.ms, 0)
+  if (overhead > 0) groups.push({ label: '🔩 Overhead', ms: overhead, share: share(overhead), parts: [] })
+  return { groups: groups.filter(g => g.ms > 0).sort((a, b) => b.ms - a.ms), output }
+}
+
+/** La misma parte de varios agentes, una sola: tiempo, llamadas y tiempo de pared sumados, y la más lenta. */
+function mergeParts(parts: readonly Part[]): Part[] {
+  const byName = new Map<string, Part>()
+  for (const p of parts) {
+    const m = byName.get(p.name)
+    if (!m) byName.set(p.name, { ...p })
+    else {
+      m.ms += p.ms
+      if (p.calls !== undefined) m.calls = (m.calls ?? 0) + p.calls
+      if (p.maxMs !== undefined) m.maxMs = Math.max(m.maxMs ?? 0, p.maxMs)
+      if (p.wallMs !== undefined) m.wallMs = (m.wallMs ?? 0) + p.wallMs
+    }
+  }
+  return [...byName.values()].sort((a, b) => b.ms - a.ms)
+}

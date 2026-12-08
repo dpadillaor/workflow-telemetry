@@ -5,6 +5,11 @@ import { shortModel } from '../hooks/telemetry/names'
 import { add, addPhase, askFor, loopOf, newStats, queueFor, toolEnd, toolStart, waitFor } from '../hooks/telemetry/stats'
 import { buildTree, flatten } from '../hooks/telemetry/tree'
 import { statusColor, statusIcon } from '../hooks/ui/format'
+import type { TreeLine } from '../types'
+
+/** Lo que más tiempo comió en una categoría (sus dos primeras partes con llamadas): su desglose. */
+const top = (l: TreeLine): string =>
+  (l.parts ?? []).filter(p => p.calls !== undefined).slice(0, 2).map(p => (p.calls ? `${p.name} ×${p.calls}` : p.name)).join(', ')
 
 test('el árbol cuelga cada subagente de quien lo lanzó, con sus categorías', async () => {
   const s = newStats(0)
@@ -27,22 +32,22 @@ test('el árbol cuelga cada subagente de quien lo lanzó, con sus categorías', 
   add(reviewer.tools, 'Grep', 5_000, 3)
 
   const lines = flatten(buildTree(s, 750_000)).map(l =>
-    l.kind === 'gap' ? l.branch : `${l.branch}${l.kind === 'agent' ? `${statusIcon(l)} 🤖 ` : ''}${l.label}${l.detail ? ` (${l.detail})` : ''}`,
+    l.kind === 'gap' ? l.branch : `${l.branch}${l.kind === 'agent' ? `${statusIcon(l)} 🤖 ` : ''}${l.label}${top(l) ? ` (${top(l)})` : ''}`,
   )
   expect(lines).toEqual([
     '● 🤖 main',
     '│   🧠 Thinking',
     '│   🚦 Quality gate (check.sh --fast ×4)',
-    '│   · More (1) (📖 Read/search)',
+    '│   · More (1)',
     '│',
-    '└─▶ ● 🤖 Build feature X (general-purpose · wt)',
+    '└─▶ ● 🤖 Build feature X',
     '    │   🧠 Thinking',
     '    │   🧪 Tests (pnpm vitest ×6)',
-    '    │   🔩 Overhead (engine between steps)',
+    '    │   🔩 Overhead',
     '    │',
-    '    └─▶ ● 🤖 Revisa el diff de feature… (code-reviewer)',
+    '    └─▶ ● 🤖 Revisa el diff de feature…',
     '            📖 Read/search (Read ×12, Grep ×3)',
-    '            🔩 Overhead (engine between steps)',
+    '            🔩 Overhead',
   ])
 })
 
@@ -80,11 +85,11 @@ test('las líneas de un agente suman su tiempo: lo pequeño va a «more» y el r
   add(main.tools, 'Read', 600, 2)
   add(main.tools, 'bash:git:git status', 400, 1)
   const cats = flatten(buildTree(s, 100_000)).filter(l => l.kind === 'cat')
-  expect(cats.map(l => [l.label, l.detail, l.ms])).toEqual([
+  expect(cats.map(l => [l.label, top(l), l.ms])).toEqual([
     ['🧠 Thinking', '', 90_000], // espera + razonamiento + escritura: una sola línea
     ['📖 Read/search', 'Read ×2', 600],
-    ['· More (1)', '🌿 Git', 400],
-    ['🔩 Overhead', 'engine between steps', 9_000],
+    ['· More (1)', '', 400],
+    ['🔩 Overhead', '', 9_000],
   ])
   expect(cats.reduce((a, l) => a + l.ms, 0)).toBe(100_000)
 })
@@ -153,7 +158,7 @@ test('escribir = generar el contenido de Edit/Write y guardarlo; los comandos si
   add(main.tools, 'Edit', 600, 3)
   add(main.tools, 'Write', 400, 1)
   const cats = flatten(buildTree(s, 100_000)).filter(l => l.kind === 'cat')
-  expect(cats.slice(0, 2).map(l => [l.label, l.detail, l.ms])).toEqual([
+  expect(cats.slice(0, 2).map(l => [l.label, top(l), l.ms])).toEqual([
     ['📝 Writing', 'Edit ×3, Write ×1', 51_000],
     ['🧠 Thinking', '', 40_000],
   ])
@@ -169,7 +174,7 @@ test('python es su propia línea: generar el script más ejecutarlo', async () =
   add(main.tools, 'Edit', 500, 3)
   add(main.tools, 'bash:python:inline script', 2_000, 4) // ejecutarlos
   const cats = flatten(buildTree(s, 100_000)).filter(l => l.kind === 'cat')
-  expect(cats.slice(0, 3).map(l => [l.label, l.detail, l.ms])).toEqual([
+  expect(cats.slice(0, 3).map(l => [l.label, top(l), l.ms])).toEqual([
     ['🐍 Python', 'inline script ×4', 42_000],
     ['📝 Writing', 'Edit ×3', 30_500],
     ['🧠 Thinking', '', 20_000],
@@ -259,7 +264,7 @@ test('los Bash de lectura suman en la misma línea Read/search que la herramient
   add(main.tools, 'Read', 20_000, 12)
   add(main.tools, 'bash:read:grep', 10_000, 4)
   const cats = flatten(buildTree(s, 100_000)).filter(l => l.kind === 'cat')
-  expect(cats.filter(l => l.label === '📖 Read/search').map(l => [l.detail, l.ms])).toEqual([['Read ×12, grep ×4', 30_000]])
+  expect(cats.filter(l => l.label === '📖 Read/search').map(l => [top(l), l.ms])).toEqual([['Read ×12, grep ×4', 30_000]])
 })
 
 test('los subagentes en pausa (cola, pregunta, espera) van arriba con los que trabajan', async () => {

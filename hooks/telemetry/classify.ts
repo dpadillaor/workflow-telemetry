@@ -3,7 +3,7 @@
 // Qué comandos caen en cada categoría lo dice la tabla de categories.ts, más los patrones
 // del proyecto (categoryRules), que llegan como datos.
 
-import { RUNNERS, base, invocation, segments, unquote, unwrap } from '../shell/parse'
+import { RUNNERS, base, commandHead, invocation, segments, unquote, unwrap } from '../shell/parse'
 import type { Invocation } from '../shell/parse'
 import { bestMatch } from '../shell/patterns'
 import { CATEGORIES, VERB_COMMANDS, categoryDef, categoryRules } from './categories'
@@ -204,8 +204,12 @@ function classifyName(name: string, rest: string[], runner?: string): Classified
   return { category: c.id, sub: runner ? `${runner} ${name}` : name }
 }
 
-/** Clasifica un comando completo: el segmento de mayor prioridad gana. `rules`: los patrones del proyecto. */
-export function classifyBash(command: string, rules: CategoryRules = categoryRules()): Classified {
+/**
+ * Clasifica un comando: el segmento de mayor prioridad gana. `rules`: los patrones del proyecto.
+ * Solo se lee su principio (commandHead), así el coste no crece con el comando.
+ */
+export function classifyBash(full: string, rules: CategoryRules = categoryRules()): Classified {
+  const command = commandHead(full)
   const found = segments(command)
     .map(s => classifyTokens(invocation(s), rules))
     .filter((c): c is Classified => c !== undefined)

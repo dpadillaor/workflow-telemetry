@@ -4,9 +4,30 @@
 /** Gestores de paquetes que ejecutan scripts (`pnpm test`). */
 export const RUNNERS: ReadonlySet<string> = new Set(['pnpm', 'npm', 'yarn', 'bun'])
 
+/** Un heredoc cerrado: su apertura, su palabra, el resto de la línea y el cuerpo hasta la palabra. */
+const HEREDOC = /(<<-?\s*['"]?(\w+)['"]?)([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g
+
 /** Quita el cuerpo de los heredocs (`<<'EOF' … EOF`): es texto o un script, no comandos. */
 export function stripHeredocs(command: string): string {
-  return command.replace(/(<<-?\s*['"]?(\w+)['"]?)([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$1$3')
+  return command.replace(HEREDOC, '$1$3')
+}
+
+/** Lo que se lee como mucho de un comando para clasificarlo o buscar su lock (ver commandHead). */
+export const COMMAND_HEAD_MAX = 8_000
+
+/**
+ * El principio de un comando: sus primeros COMMAND_HEAD_MAX caracteres. Con miles de tuberías leerlo
+ * entero se nota (15–45 ms con 8.000); lo que decide la categoría o el lock va casi siempre al
+ * principio, así que un comando enorme no pierde ninguno de los dos si el comando que los decide
+ * empieza antes del corte. Un heredoc que el corte deja sin cerrar se quita desde su línea: su
+ * cuerpo no son comandos.
+ */
+export function commandHead(command: string): string {
+  if (command.length <= COMMAND_HEAD_MAX) return command
+  // Los heredocs cerrados se quitan y se marcan (\0) para no confundirlos con uno abierto.
+  const head = command.slice(0, COMMAND_HEAD_MAX).replace(HEREDOC, (_m, open: string, _w: string, rest: string) => `${open}${rest}\0`)
+  const unclosed = /<<-?\s*['"]?\w+['"]?[^\n\0]*\n/.exec(head)
+  return (unclosed ? head.slice(0, unclosed.index + unclosed[0].length - 1) : head).replaceAll('\0', '')
 }
 
 /**

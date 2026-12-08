@@ -1,4 +1,4 @@
-// Formatos del panel: tiempo, barra y color de estado.
+// Formatos del panel: tiempo, barra, color de estado, anchos de columna y recorte de nombres.
 
 import type { TreeLine } from '../../types'
 
@@ -67,4 +67,84 @@ export function cells(text: string): { text: string; width: number }[] {
 /** Columnas que ocupa un texto en el terminal. */
 export function textWidth(text: string): number {
   return cells(text).reduce((n, c) => n + c.width, 0)
+}
+
+/** Como mínimo se ven estos caracteres del nombre, aunque el panel sea muy estrecho. */
+export const MIN_NAME = 6
+
+/**
+ * Recorta un nombre para que, con «…», quepa en `room` columnas (un emoji o un carácter CJK ocupa
+ * dos; una marca combinante, ninguna); nunca a menos de `min` columnas (MIN_NAME si no se dice).
+ */
+export function fitName(name: string, room: number, min = MIN_NAME): string {
+  const max = Math.max(min, room)
+  if (textWidth(name) <= max) return name
+  let out = ''
+  let used = 0
+  for (const c of cells(name)) {
+    if (used + c.width > max - 1) break
+    out += c.text
+    used += c.width
+  }
+  return `${out}…`
+}
+
+/** Columnas de ancho fijo a la derecha de cada fila (el motor alinea, sea cual sea el ancho de los emojis). */
+export const ICON_W = 3
+/** `999·999✦` y un hueco: igual en todas las líneas, para que se alinee. */
+export const CALLS_W = 9
+export const TIME_W = 8
+export const PCT_W = 6
+export const BAR_W = 9
+
+/** Las llamadas de una categoría o parte: el número solo (`12`); nada si no se cuentan. */
+export function callsText(calls: number | undefined): string {
+  return calls ? String(calls) : ''
+}
+
+/** Marca de las peticiones que trajeron razonamiento: `42·25✦`. */
+export const REASONED_MARK = '✦'
+
+/** La parte atenuada de Thinking tras sus peticiones: `·25✦`. */
+export function reasonedText(reasoned: number): string {
+  return `·${reasoned}${REASONED_MARK}`
+}
+
+/** La primera sub-fila de Thinking desplegado, en palabras: `42 requests · 25 reasoned · avg 11s`. */
+export function requestsSummary(requests: number, reasoned: number, avgMs: number): string {
+  return `${requests} requests · ${reasoned} reasoned · avg ${shortDuration(avgMs)}`
+}
+
+/** Hora local de reloj, `14:05`. */
+export function hhmm(at: number): string {
+  const d = new Date(at)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** Como el reloj, pero de una hora en adelante sin segundos: «4:10», «1h02». Cabe en 6 hasta 99 h. */
+export function compactClock(ms: number): string {
+  const m = Math.floor(Math.round(ms / 1000) / 60)
+  return m < 60 ? clock(ms) : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
+}
+
+/** Una duración corta: «2.4s», «11s»; de un minuto en adelante «1:05», y de una hora «1h02». */
+export function shortDuration(ms: number): string {
+  if (ms < 9_950) return `${(ms / 1000).toFixed(1)}s`
+  if (ms < 59_500) return `${Math.round(ms / 1000)}s`
+  return compactClock(ms)
+}
+
+/**
+ * Cuántas de `total` filas se ven en `rows` y cuántas quedan fuera: si no caben todas, la última
+ * fila se reserva para «… N more», así el corte nunca es silencioso.
+ */
+export function fitRows(total: number, rows: number | undefined): { shown: number; more: number } {
+  if (rows === undefined || total <= rows) return { shown: total, more: 0 }
+  const shown = Math.max(0, rows - 1)
+  return { shown, more: total - shown }
+}
+
+/** La fila que dice cuántas no caben. */
+export function moreText(more: number): string {
+  return `… ${more} more`
 }

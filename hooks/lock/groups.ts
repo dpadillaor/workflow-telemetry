@@ -3,7 +3,7 @@
 // `.claude/workflow-telemetry.json` (`locks`), que llegan aquí como datos.
 
 import { INSTALL_VERBS } from '../shell/commands'
-import { segments, invocation } from '../shell/parse'
+import { commandHead, segments, invocation } from '../shell/parse'
 import { bestMatch, compilePatterns } from '../shell/patterns'
 import type { CommandPattern } from '../shell/patterns'
 
@@ -34,8 +34,11 @@ export function lockGroups(project: LockPatterns = {}): LockGroups {
   return groups
 }
 
-/** El grupo de recurso compartido que usa un comando, si usa alguno: el primero que reconoce algún segmento. */
+/**
+ * El grupo de recurso compartido que usa un comando, si usa alguno: el primero que reconoce algún
+ * segmento. Solo se lee su principio (commandHead), así el coste no crece con el comando.
+ */
 export function lockGroupOf(command: string, groups: LockGroups = lockGroups()): string | undefined {
-  const invs = segments(command).map(invocation)
+  const invs = segments(commandHead(command)).map(invocation)
   return groups.find(g => invs.some(inv => bestMatch(g.patterns, inv)))?.name
 }
