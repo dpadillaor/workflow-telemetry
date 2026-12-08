@@ -70,6 +70,11 @@ test('Groups alineado, en lo dibujado: las llamadas y el tiempo de cada cabecera
     await ui.press({ key: 'tab:groups' })
     const boxes = (await ui.findAll({ type: 'Box' })) as unknown as El[]
     const heads = boxes.filter(b => /^g:\d+$/.test(b.key ?? ''))
+    // Lo de ancho fijo de cada fila cabe en el panel (el nombre se queda con lo que sobra).
+    for (const row of boxes.filter(b => /^[gp]:/.test(b.key ?? ''))) {
+      const fixed = row.children.filter(isEl).reduce((n, k) => n + (typeof k.props?.width === 'number' ? (k.props.width as number) : 0), 0)
+      expect({ columns, row: row.key, fits: fixed <= columns }).toEqual({ columns, row: row.key, fits: true })
+    }
     let checked = 0
     for (const h of heads) {
       const i = (h.key ?? '').slice(2)
@@ -131,6 +136,11 @@ test('filtro por agente en Groups: All por defecto, cicla por main y cada subage
   await ui.press({ key: 'tab:groups' })
   const seen = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text.trimEnd())
 
+  // El selector va en un marco como la leyenda: ◀ al principio, el nombre en lo que sobra y ▶ al final.
+  const frame = (await ui.find({ type: 'Box', key: 'agent' })) as unknown as El
+  expect(frame.props).toMatchObject({ borderStyle: 'round', borderDimColor: true, paddingX: 1 })
+  const inner = frame.children.filter(isEl)
+  expect([inner[0]?.props?.key, inner[1]?.props?.flexGrow, inner[2]?.props?.key]).toEqual(['groups:prev', 1, 'groups:next'])
   let all = await seen()
   expect(all).toContain('All')
   expect(all).toContain('Read')
@@ -173,7 +183,7 @@ test('un agente elegido que ya no existe (tras un /clear) vuelve a All; el nombr
     const widths = [buildGroups(s, 0), buildGroups(s, 0, 'main'), buildGroups(s, 0, 'a1')].map(v => textWidth(agentChoice(v, columns)))
     expect(widths).toEqual([choiceWidth(columns), choiceWidth(columns), choiceWidth(columns)])
   }
-  expect(choiceWidth(56)).toBe(28)
+  expect(choiceWidth(56)).toBe(56 - 4 - 4 - 6)
   // El ciclo: '' (All), y los agentes en orden; uno desconocido cuenta como All.
   expect(nextOption(['main', 'a1'], '', 1)).toBe('main')
   expect(nextOption(['main', 'a1'], 'a1', 1)).toBe('')

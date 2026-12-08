@@ -148,3 +148,8 @@ export function fitRows(total: number, rows: number | undefined): { shown: numbe
 export function moreText(more: number): string {
   return `… ${more} more`
 }
+
+/** El marco de la leyenda del árbol y del selector de Groups: borde redondeado atenuado, un hueco a cada lado. */
+export const FRAME = { borderStyle: 'round', borderDimColor: true, paddingX: 1 } as const
+/** Lo que el marco quita al ancho de dentro: borde y hueco a cada lado. */
+export const FRAME_W = 4

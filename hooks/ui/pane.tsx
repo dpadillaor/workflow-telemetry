@@ -8,7 +8,7 @@ import type { CallRow, GroupsView, PanelView, TelemetryView, TreeLine } from '..
 import { renderCallList } from './calls'
 import { visibleLines } from './collapse'
 import { renderGroups } from './groups'
-import { REASONED_MARK, fitRows, statusColor } from './format'
+import { FRAME, REASONED_MARK, fitRows, statusColor, textWidth } from './format'
 import { PANEL_VIEWS, readPanel, showView } from './panel-state'
 import { showsReasoned, treeRows } from './rows'
 
@@ -49,19 +49,39 @@ const TAB_NAMES: Record<PanelView, [string, string]> = {
   slowest: ['Slowest', 'Slow'],
   groups: ['Groups', 'Grp'],
 }
-/**
- * Por debajo de este ancho, los nombres cortos y sin espacios: `Tree│Calls│Slow│Grp`. Cada pestaña lleva
- * su atajo (1 a 4) y el motor lo pinta delante (`1: `).
- */
-export const TABS_FULL_MIN = 48
+/** Lo que el motor pinta delante de una pestaña con atajo: `1: `. */
+const TAB_HOTKEY_W = 3
 
-/** Los nombres de las pestañas y su separador para un ancho de panel. */
-export function tabLabels(columns: number): { names: string[]; separator: string } {
-  const isFull = columns >= TABS_FULL_MIN
-  return { names: PANEL_VIEWS.map(v => TAB_NAMES[v][isFull ? 0 : 1]), separator: isFull ? ' │ ' : '│' }
+/** Cómo se dibujan las pestañas: nombres, separador y si llevan su atajo (1 a 4). */
+export type TabLabels = { names: string[]; separator: string; hotkeys: boolean }
+
+/** Lo que ocupa una fila de pestañas, con lo que el motor pinta por cada atajo. */
+export function tabsWidth(t: TabLabels): number {
+  const names = t.names.reduce((n, x) => n + textWidth(x), 0)
+  return names + textWidth(t.separator) * (t.names.length - 1) + (t.hotkeys ? TAB_HOTKEY_W * t.names.length : 0)
 }
 
-/** Filas que ocupan arriba el margen y las pestañas. */
+/**
+ * Las pestañas para un ancho de panel: la primera forma que cabe, de más a menos completa. Nombres
+ * largos con ` │ `; cortos con `│`; cortos sin separador; y, si aun así no caben, sin los atajos de
+ * pestaña (lo que el motor pinta por ellos no cabría; se cambia con un clic).
+ */
+export function tabLabels(columns: number): TabLabels {
+  const full = PANEL_VIEWS.map(v => TAB_NAMES[v][0])
+  const short = PANEL_VIEWS.map(v => TAB_NAMES[v][1])
+  const forms: TabLabels[] = [
+    { names: full, separator: ' │ ', hotkeys: true },
+    { names: short, separator: '│', hotkeys: true },
+    { names: short, separator: '', hotkeys: true },
+    { names: short, separator: '│', hotkeys: false },
+  ]
+  return forms.find(f => tabsWidth(f) <= columns) ?? { names: short, separator: '', hotkeys: false }
+}
+
+/**
+ * Filas que ocupan arriba el margen y las pestañas. Lo que va debajo en Tree (la leyenda) y en Groups
+ * (el selector, en su marco de 3 filas) no cuenta: esas pestañas no se recortan al alto, hacen scroll.
+ */
 const HEADER_ROWS = 2
 
 export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSource) {
@@ -72,12 +92,12 @@ export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSo
   const columns = typeof props.bodyColumns === 'number' ? props.bodyColumns : DEFAULT_COLUMNS
   const rows = typeof props.scroll?.bodyRows === 'number' ? Math.max(1, props.scroll.bodyRows - HEADER_ROWS) : undefined
 
-  const { names, separator } = tabLabels(columns)
+  const { names, separator, hotkeys } = tabLabels(columns)
   const tabs = (
     <Box flexDirection="row">
       {PANEL_VIEWS.map((v, i) => [
-        i > 0 ? <Text dimColor>{separator}</Text> : null,
-        <Button key={`tab:${v}`} hotkey={String(i + 1)} plain onPress={() => showView($, v)}>
+        i > 0 && separator ? <Text dimColor>{separator}</Text> : null,
+        <Button key={`tab:${v}`} hotkey={hotkeys ? String(i + 1) : undefined} plain onPress={() => showView($, v)}>
           {v === view ? <Text bold underline>{names[i]}</Text> : <Text dimColor>{names[i]}</Text>}
         </Button>,
       ])}
@@ -123,7 +143,7 @@ function renderTree($: EngineInterface, e: RenderInput, src: PaneSource, o: { co
   return [
     // La leyenda va arriba, fija: abajo se movía cada vez que el árbol crecía o se plegaba.
     shown.length > 0 || hasReasoned ? (
-      <Box borderStyle="round" borderDimColor paddingX={1}>
+      <Box {...FRAME}>
         <Text dimColor>
           {shown.map(([status, word], i) => (
             <Text key={status}>

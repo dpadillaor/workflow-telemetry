@@ -1,4 +1,4 @@
-// La pestaña Groups: arriba un selector de agente (`◀ All ▶`), y cada categoría sumada (de todos los
+// La pestaña Groups: arriba un selector de agente (`◀ All ▶`, en un marco), y cada categoría sumada (de todos los
 // agentes o del elegido) con su cabecera (llamadas, tiempo, % y barra si cabe) y debajo todas sus
 // partes, sangradas y atenuadas, con llamadas, tiempo, media y la más lenta. Las llamadas y el tiempo
 // de la cabecera van justo encima de los de sus partes. Cada fila en una línea: si no cabe, se quitan
@@ -7,7 +7,7 @@
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { Group, GroupsView, Part } from '../../types'
-import { BAR_W, CALLS_W, ICON_W, PCT_W, TIME_W, bar, callsText, clock, compactClock, compactTokens, fitName, reasonedText, shortDuration, textWidth } from './format'
+import { BAR_W, CALLS_W, FRAME, FRAME_W, ICON_W, PCT_W, TIME_W, bar, callsText, clock, compactClock, compactTokens, fitName, reasonedText, shortDuration, textWidth } from './format'
 import { cycleGroupsAgent } from './panel-state'
 
 /** Sangrado de las partes bajo su cabecera. */
@@ -69,17 +69,19 @@ function splitIcon(label: string): [string, string] {
 /** Las flechas del selector y sus huecos (`◀ ` y ` ▶`), y lo que el motor pinta delante de cada una por su atajo (`,: `). */
 const ARROWS_W = 4
 const HOTKEY_W = 3
-/** El ancho del nombre del selector como mucho: fijo, para que ◀ y ▶ no se muevan bajo el ratón. */
-const CHOICE_MAX = 28
 
-/** El ancho fijo del nombre del selector a `columns`: el mismo para todos los agentes y posiciones. */
+/**
+ * El ancho del nombre del selector a `columns`: lo que deja el marco a lo ancho del panel tras las
+ * flechas, el mismo para todos los agentes y posiciones. ◀ va pegado a la izquierda del marco y ▶ a la
+ * derecha, así no se mueven bajo el ratón.
+ */
 export function choiceWidth(columns: number): number {
-  return Math.max(8, Math.min(columns - ARROWS_W - 2 * HOTKEY_W, CHOICE_MAX))
+  return Math.max(1, columns - FRAME_W - ARROWS_W - 2 * HOTKEY_W)
 }
 
 /**
  * El texto del selector: `All`, o el nombre del agente (recortado con «…») y su posición,
- * `builder (2/5)`; rellenado con espacios hasta `choiceWidth`, así ▶ va siempre en la misma columna.
+ * `builder (2/5)`; rellenado con espacios hasta `choiceWidth` (▶ va pegado a la derecha del marco, no se mueve).
  */
 export function agentChoice(v: GroupsView, columns: number): string {
   const width = choiceWidth(columns)
@@ -97,12 +99,13 @@ export function agentChoice(v: GroupsView, columns: number): string {
 export function renderGroups($: EngineInterface, e: RenderInput, v: GroupsView, columns: number) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const ids = v.agents.map(a => a.id)
+  // En un marco como la leyenda del árbol, a todo el ancho: ◀ a la izquierda, ▶ a la derecha.
   const selector = (
-    <Box key="agent" flexDirection="row">
+    <Box key="agent" {...FRAME} flexDirection="row">
       <Button key="groups:prev" hotkey="," plain onPress={() => cycleGroupsAgent($, ids, -1)}>
         <Text dimColor>◀ </Text>
       </Button>
-      <Box width={choiceWidth(columns)} flexShrink={0}>
+      <Box flexGrow={1} flexShrink={1} overflow="hidden">
         <Text bold wrap="truncate-end">{agentChoice(v, columns)}</Text>
       </Box>
       <Button key="groups:next" hotkey="." plain onPress={() => cycleGroupsAgent($, ids, 1)}>

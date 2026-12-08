@@ -5,7 +5,7 @@ import { buildGroupsView } from '../hooks/telemetry/tree'
 import { groupsLayout } from '../hooks/ui/groups'
 import { labelRoom } from '../hooks/ui/calls'
 import { fitName, textWidth } from '../hooks/ui/format'
-import { TABS_FULL_MIN, tabLabels } from '../hooks/ui/pane'
+import { tabLabels, tabsWidth } from '../hooks/ui/pane'
 
 const ROOT = '/home/u/repos/app'
 const PANE = {
@@ -18,13 +18,16 @@ const PANE = {
 const timers = globalThis as unknown as { setTimeout: (f: () => void, ms: number) => void }
 const wait = (ms: number) => new Promise<void>(r => timers.setTimeout(r, ms))
 
-test('las pestañas se acortan cuando no caben: Tree│Calls│Slow│Grp', async () => {
-  const full = tabLabels(56)
-  expect(full.names.join(full.separator)).toBe('Tree │ Calls │ Slowest │ Groups')
-  const short = tabLabels(40)
-  expect(short.names.join(short.separator)).toBe('Tree│Calls│Slow│Grp')
-  // Con el atajo que el motor pinta delante de cada una (`1: `).
-  expect(textWidth(full.names.join(full.separator)) + 3 * full.names.length).toBeLessThan(TABS_FULL_MIN)
+test('las pestañas se acortan cuando no caben, contando el «N: » de cada atajo: nunca desbordan', async () => {
+  const at = (columns: number) => {
+    const t = tabLabels(columns)
+    return `${t.hotkeys ? 'hotkeys ' : ''}${t.names.join(t.separator)}`
+  }
+  expect(at(56)).toBe('hotkeys Tree │ Calls │ Slowest │ Groups')
+  expect(at(40)).toBe('hotkeys Tree│Calls│Slow│Grp')
+  expect(at(30)).toBe('hotkeys TreeCallsSlowGrp')
+  expect(at(20)).toBe('Tree│Calls│Slow│Grp')
+  for (let columns = 16; columns <= 80; columns++) expect(tabsWidth(tabLabels(columns))).toBeLessThanOrEqual(columns)
 })
 
 test('Groups suma todos los agentes: la misma parte una vez, con llamadas, tiempo y la más lenta; suman el 100 %', async () => {
