@@ -9,7 +9,7 @@ export type TreeNode = {
   detail: string
   ms: number
   status?: Status
-  /** En un agente: modelo corto y esfuerzo («sonnet 5.5 · medium»). */
+  /** En un agente: familia, versión y esfuerzo abreviados («Son-5.5-Med»). */
   model?: string
   /** Mientras te espera (status `asking`): cuánto lleva esperando. No cuenta en su tiempo. */
   askingMs?: number
@@ -38,11 +38,6 @@ export type TreeLine = {
 
 export type TelemetryView = {
   lines: TreeLine[]
-  approvals: number
-  approvalDetail: string
-  queued: number
-  queuedDetail: string
-  lockTimeouts: number
 }
 
 declare module 'claude-code' {

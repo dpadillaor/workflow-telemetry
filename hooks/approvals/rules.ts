@@ -1,35 +1,13 @@
-// Reglas de auto-aprobación: puras, sin $; register.ts las conecta a tool.check.
+// Reglas de auto-aprobación: puras, sin $; approvals/hooks.ts las conecta a tool.check.
+
+import { inside, normalize, repoRootOf } from '../paths'
+import { FILE_TOOLS, filePathOf } from '../tools'
 
 export type Rules = {
   /** Carpetas del repo (relativas) donde leer y editar se aprueba solo. */
   autoDirs: readonly string[]
   /** Carpetas (relativas al repo, o absolutas) donde `git worktree remove` se aprueba. */
   worktreeDirs: readonly string[]
-}
-
-// Glob y Grep quedan fuera: su patrón puede salir de la carpeta (`../**`).
-const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-
-/** Normaliza una ruta absoluta o relativa a `cwd`, resolviendo `.` y `..`. */
-export function normalize(path: string, cwd: string): string {
-  const abs = path.startsWith('/') ? path : `${cwd.replace(/\/$/, '')}/${path}`
-  const out: string[] = []
-  for (const part of abs.split('/')) {
-    if (part === '' || part === '.') continue
-    if (part === '..') out.pop()
-    else out.push(part)
-  }
-  return `/${out.join('/')}`
-}
-
-/** La raíz del repo principal, aunque la sesión corra dentro de un worktree. */
-export function repoRootOf(dir: string): string {
-  const i = dir.indexOf('/.claude/worktrees/')
-  return i >= 0 ? dir.slice(0, i) : dir.replace(/\/$/, '')
-}
-
-function inside(path: string, dir: string): boolean {
-  return path === dir || path.startsWith(`${dir}/`)
 }
 
 /** Raíces donde vale `autoDirs`: el repo y cada worktree bajo `.claude/worktrees/`. */
@@ -41,10 +19,9 @@ function rootsFor(path: string, root: string): string[] {
 }
 
 export function fileToolAllowed(tool: string, input: unknown, cwd: string, rules: Rules): string | undefined {
-  if (!FILE_TOOLS.has(tool) || typeof input !== 'object' || input === null) return undefined
-  const rec = input as Record<string, unknown>
-  const raw = rec.file_path ?? rec.notebook_path
-  if (typeof raw !== 'string' || raw === '') return undefined
+  // Glob y Grep quedan fuera (FILE_TOOLS): su patrón puede salir de la carpeta (`../**`).
+  const raw = FILE_TOOLS.has(tool) ? filePathOf(input) : undefined
+  if (raw === undefined) return undefined
   const root = repoRootOf(cwd)
   const path = normalize(raw, cwd)
   for (const r of rootsFor(path, root)) {

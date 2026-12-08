@@ -16,12 +16,6 @@
     "mod"
   ],
   "userConfig": {
-    "statusLine": {
-      "type": "boolean",
-      "title": "Status line",
-      "description": "Show the timings line under the prompt",
-      "default": true
-    },
     "autoApprove": {
       "type": "boolean",
       "title": "Auto-approve permissions",

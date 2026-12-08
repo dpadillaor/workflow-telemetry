@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { add, addPhase, askFor, loopOf, newStats, queueFor, shortModel, toolEnd, toolStart, waitFor } from '../hooks/lib/stats'
-import { CATEGORY_LABEL } from '../hooks/lib/classify'
-import { statusColor, statusIcon } from '../hooks/lib/format'
-import { buildTree, flatten } from '../hooks/lib/tree'
+import { CATEGORY_LABEL } from '../hooks/telemetry/categories'
+import { add, addPhase, askFor, loopOf, newStats, queueFor, shortModel, toolEnd, toolStart, waitFor } from '../hooks/telemetry/stats'
+import { buildTree, flatten } from '../hooks/telemetry/tree'
+import { statusColor, statusIcon } from '../hooks/ui/format'
 
 test('el árbol cuelga cada subagente de quien lo lanzó, con sus categorías', async () => {
   const s = newStats(0)
@@ -26,7 +26,7 @@ test('el árbol cuelga cada subagente de quien lo lanzó, con sus categorías', 
   add(reviewer.tools, 'Grep', 5_000, 3)
 
   const lines = flatten(buildTree(s, 750_000)).map(l =>
-    l.kind === 'gap' ? l.branch : `${l.branch}${l.kind === 'agent' ? `${statusIcon(l)}🤖 ` : ''}${l.label}${l.detail ? ` (${l.detail})` : ''}`,
+    l.kind === 'gap' ? l.branch : `${l.branch}${l.kind === 'agent' ? `${statusIcon(l)} 🤖 ` : ''}${l.label}${l.detail ? ` (${l.detail})` : ''}`,
   )
   expect(lines).toEqual([
     '● 🤖 main',
@@ -121,7 +121,7 @@ test('esperar a un subagente pausa el cronómetro del padre y solo marca su esta
   let lines = flatten(buildTree(s, 80_000))
   expect(lines[0]?.ms).toBe(20_000) // 60 s esperando no cuentan
   expect(lines[0]?.status).toBe('waiting')
-  expect(statusIcon(lines[0]!)).toBe('● ')
+  expect(statusIcon(lines[0]!)).toBe('●')
   expect(statusColor(lines[0]?.status)).toBe('warning')
   waitFor(main, 80_000, false) // el subagente acaba
   addPhase(main, 'writing', 10_000, 1)
@@ -139,7 +139,7 @@ test('el estado es un punto y el color dice cuál', async () => {
   const done = loopOf(s, 'a1', 0)
   Object.assign(done, { type: 'Explore', status: 'done', lifeMs: 5_000 })
   const agents = flatten(buildTree(s, 10_000)).filter(l => l.kind === 'agent')
-  expect(agents.map(l => [statusIcon(l), l.status])).toEqual([['● ', 'running'], ['● ', 'done']])
+  expect(agents.map(l => [statusIcon(l), l.status])).toEqual([['●', 'running'], ['●', 'done']])
 })
 
 test('escribir = generar el contenido de Edit/Write y guardarlo; los comandos siguen en thinking', async () => {

@@ -1,6 +1,6 @@
 // Contadores en memoria. Un "loop" es el agente principal o un subagente.
 
-import type { Category } from './classify'
+import { PROMPT_HEAD_WORDS } from '../config'
 
 export type Bucket = { ms: number; calls: number }
 /** `fileWrite`: Claude generando el contenido de un Edit/Write (escribir ficheros). */
@@ -28,18 +28,15 @@ export type LoopStats = {
   /** Esperando a subagentes: no es trabajo suyo, su cronómetro se pausa. */
   waiting: number
   waitStartedAt?: number
-  waitMs: number
   /**
    * Esperando a que contestes (AskUserQuestion o un diálogo de permiso): tampoco es trabajo,
    * su cronómetro se pausa. Cuenta las esperas abiertas: la pausa acaba cuando no queda ninguna.
    */
   asking: number
   askStartedAt?: number
-  askMs: number
   /** En la cola del semáforo: tampoco es trabajo, su cronómetro se pausa (puede haber varios Bash a la vez). */
   queuing: number
   queueStartedAt?: number
-  queueMs: number
   /** Unión de todas las pausas: lo que se resta a su vida. */
   pausedSince?: number
   pausedMs: number
@@ -48,20 +45,15 @@ export type LoopStats = {
   flightSeq: number
   /** Hasta cuándo está repartido el tiempo de las herramientas en marcha. */
   flightAt: number
-  startedAt: number
   phases: Record<Phase, Bucket>
-  /** Clave: nombre de herramienta, o `bash:<categoría>:<sub>`. */
+  /** Clave: `toolKey` de categories.ts (nombre de herramienta, o `bash:<categoría>:<sub>`). */
   tools: Map<string, Bucket>
 }
 
 export type Stats = {
   /** Título de la sesión (/rename o el que pone Claude Code): el nombre de main. */
   title?: string
-  startedAt: number
   loops: Map<string, LoopStats>
-  approvals: Map<string, number>
-  queued: Map<string, Bucket>
-  lockTimeouts: number
 }
 
 export const MAIN = 'main'
@@ -76,7 +68,7 @@ const emptyPhases = (): Record<Phase, Bucket> => ({
 })
 
 export function newStats(now: number): Stats {
-  const s: Stats = { startedAt: now, loops: new Map(), approvals: new Map(), queued: new Map(), lockTimeouts: 0 }
+  const s: Stats = { loops: new Map() }
   loopOf(s, undefined, now)
   return s
 }
@@ -86,8 +78,8 @@ export function loopOf(s: Stats, agentId: string | undefined, now = 0): LoopStat
   let l = s.loops.get(id)
   if (!l) {
     l = {
-      id, status: 'running', lifeMs: 0, waiting: 0, waitMs: 0, asking: 0, askMs: 0, queuing: 0, queueMs: 0, pausedMs: 0,
-      inFlight: new Map(), flightSeq: 0, flightAt: now, startedAt: now, phases: emptyPhases(), tools: new Map(),
+      id, status: 'running', lifeMs: 0, waiting: 0, asking: 0, queuing: 0, pausedMs: 0,
+      inFlight: new Map(), flightSeq: 0, flightAt: now, phases: emptyPhases(), tools: new Map(),
     }
     s.loops.set(id, l)
   }
@@ -131,11 +123,9 @@ export function modelTag(l: LoopStats): string | undefined {
   return l.effort ? `${name}-${EFFORT[l.effort] ?? l.effort}` : name
 }
 
-/** Herramientas que escriben ficheros: generar su contenido cuenta como escribir. */
-export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-
+/** Las primeras palabras del prompt de un subagente, para nombrarlo si no tiene descripción. */
 export function promptHead(prompt: string): string {
-  const words = prompt.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+  const words = prompt.replace(/\s+/g, ' ').trim().split(' ').slice(0, PROMPT_HEAD_WORDS).join(' ')
   return words.length < prompt.trim().length ? `${words}…` : words
 }
 
@@ -151,13 +141,6 @@ export function addPhase(l: LoopStats, phase: Phase, ms: number, calls = 0): voi
   l.phases[phase].calls += calls
 }
 
-export function toolKey(tool: string, bash?: { category: Category; sub: string }): string {
-  return bash ? `bash:${bash.category}:${bash.sub}` : tool
-}
-
-export function count(m: Map<string, number>, key: string): void {
-  m.set(key, (m.get(key) ?? 0) + 1)
-}
 
 /** Tiempo de vida de un loop, contando el turno en curso y sin sus pausas. */
 export function lifeOf(l: LoopStats, now: number): number {
@@ -193,10 +176,7 @@ export function askFor(l: LoopStats, now: number, isStart: boolean): void {
       return
     }
     l.asking = Math.max(0, l.asking - 1)
-    if (l.asking === 0 && l.askStartedAt !== undefined) {
-      l.askMs += now - l.askStartedAt
-      l.askStartedAt = undefined
-    }
+    if (l.asking === 0) l.askStartedAt = undefined
   })
 }
 
@@ -208,10 +188,7 @@ export function waitFor(l: LoopStats, now: number, isStart: boolean): void {
       return
     }
     l.waiting = Math.max(0, l.waiting - 1)
-    if (l.waiting === 0 && l.waitStartedAt !== undefined) {
-      l.waitMs += now - l.waitStartedAt
-      l.waitStartedAt = undefined
-    }
+    if (l.waiting === 0) l.waitStartedAt = undefined
   })
 }
 
@@ -223,10 +200,7 @@ export function queueFor(l: LoopStats, now: number, isStart: boolean): void {
       return
     }
     l.queuing = Math.max(0, l.queuing - 1)
-    if (l.queuing === 0 && l.queueStartedAt !== undefined) {
-      l.queueMs += now - l.queueStartedAt
-      l.queueStartedAt = undefined
-    }
+    if (l.queuing === 0) l.queueStartedAt = undefined
   })
 }
 

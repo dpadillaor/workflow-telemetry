@@ -2,68 +2,59 @@
 // los subagentes que lanzó. Puro: lo usa el panel.
 
 import type { Status, TreeLine, TreeNode } from '../../types'
-import { CATEGORY_LABEL } from './classify'
-import type { Category } from './classify'
-import { MAIN, WRITE_TOOLS, kindOf, lifeOf, modelTag, nameOf } from './stats'
-import type { Bucket, LoopStats, Stats } from './stats'
+import { MIN_SHARE } from '../config'
+import { categoryDef, parseToolKey } from './categories'
+import type { CategoryId } from './categories'
+import { MAIN, kindOf, lifeOf, modelTag, nameOf } from './stats'
+import type { Bucket, LoopStats, Phase, Stats } from './stats'
 
-/** Herramientas que no son Bash, agrupadas por para qué sirven. */
-const TOOL_GROUPS: [string, (t: string) => boolean][] = [
-  [CATEGORY_LABEL.read, t => ['Read', 'Grep', 'Glob', 'LS', 'NotebookRead'].includes(t)],
-  ['📝 Writing', t => WRITE_TOOLS.has(t)],
-  ['🌐 Web', t => ['WebFetch', 'WebSearch'].includes(t) || t === 'web-fetch'],
-  ['🧩 Skills/MCP', t => t === 'Skill' || t.startsWith('mcp__')],
-]
-/** Su tiempo ya está en el subagente hijo: no se cuenta dos veces. */
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
+/**
+ * Una hoja de una categoría. `listed`: sale en el detalle («Edit ×3»); las fases del modelo
+ * (generar el contenido de un fichero o un script) suman a la línea pero no se nombran.
+ */
+type Leaf = { name: string; b: Bucket; listed: boolean }
+type Cat = { id: CategoryId; ms: number; leaves: Leaf[] }
 
-type Cat = { label: string; ms: number; leaves: { name: string; b: Bucket }[] }
-
-function groupOf(key: string): string | undefined {
-  if (key.startsWith('bash:')) return CATEGORY_LABEL[key.split(':')[1] as Category] ?? '🔧 Other'
-  if (SUBAGENT_TOOLS.has(key)) return undefined
-  return TOOL_GROUPS.find(([, test]) => test(key))?.[0] ?? '🔧 Other tools'
-}
-
-function leafName(key: string): string {
-  return key.startsWith('bash:') ? key.split(':').slice(2).join(':') : key
+/** Dónde suma cada fase del modelo: todo lo que tarda Claude en sus servidores es Thinking, salvo escribir ficheros o scripts. */
+const PHASE_CATEGORY: Record<Phase, CategoryId> = {
+  waiting: 'thinking',
+  thinking: 'thinking',
+  writing: 'thinking',
+  toolArgs: 'thinking',
+  // Escribir ficheros: generar el contenido de un Edit/Write (más guardarlo, con las herramientas).
+  fileWrite: 'writing',
+  // Python: generar el script (más ejecutarlo, con las herramientas Bash).
+  pythonWrite: 'python',
 }
 
 function categories(l: LoopStats): Cat[] {
-  const cats = new Map<string, Cat>()
-  const put = (label: string, name: string, b: Bucket) => {
-    if (b.ms <= 0) return
-    const c = cats.get(label) ?? { label, ms: 0, leaves: [] }
-    c.ms += b.ms
-    c.leaves.push({ name, b })
-    cats.set(label, c)
+  const cats = new Map<CategoryId, Cat>()
+  const put = (id: CategoryId, leaf: Leaf) => {
+    if (leaf.b.ms <= 0) return
+    const c = cats.get(id) ?? { id, ms: 0, leaves: [] }
+    c.ms += leaf.b.ms
+    c.leaves.push(leaf)
+    cats.set(id, c)
   }
-  // Todo lo que tarda Claude en sus servidores (leer, pensar, escribir) es una sola línea.
-  for (const p of ['waiting', 'thinking', 'writing', 'toolArgs'] as const) put('🧠 Thinking', p, l.phases[p])
-  // Escribir ficheros: generar el contenido de un Edit/Write (más guardarlo, abajo con las herramientas).
-  put('📝 Writing', 'content', l.phases.fileWrite)
-  // Python: generar el script (más ejecutarlo, abajo con las herramientas Bash).
-  put(CATEGORY_LABEL.python, 'script', l.phases.pythonWrite)
+  for (const p of Object.keys(PHASE_CATEGORY) as Phase[]) put(PHASE_CATEGORY[p], { name: p, b: l.phases[p], listed: false })
   for (const [key, b] of l.tools) {
-    const g = groupOf(key)
-    if (g) put(g, leafName(key), b)
+    const { category, leaf } = parseToolKey(key)
+    // Sin categoría: su tiempo es de un subagente, que ya lo cuenta.
+    if (category) put(category, { name: leaf, b, listed: true })
   }
   return [...cats.values()].sort((a, b) => b.ms - a.ms)
 }
 
-/** «check.sh --fast ×4, check.sh (completo) ×1»: los dos que más tiempo comieron. */
+/** «check.sh --fast ×4, check.sh (full) ×1»: los dos que más tiempo comieron. */
 function topOf(c: Cat): string {
-  if (c.label.startsWith('🧠') || c.label.startsWith('⏳')) return ''
+  if (categoryDef(c.id).hideDetail) return ''
   return c.leaves
-    .filter(x => x.name !== 'content' && x.name !== 'script')
+    .filter(x => x.listed)
     .sort((a, b) => b.b.ms - a.b.ms)
     .slice(0, 2)
     .map(x => (x.b.calls ? `${x.name} ×${x.b.calls}` : x.name))
     .join(', ')
 }
-
-/** Se ve todo lo que en pantalla sale al 1 % o más; lo que redondea a 0 % va a «more». */
-const MIN_SHARE = 0.005
 
 /** Sigue vivo: trabajando o en pausa (esperando a un subagente, a ti o a un lock); va arriba. */
 const ACTIVE = new Set<Status | undefined>(['running', 'waiting', 'asking', 'queued'])
@@ -85,9 +76,9 @@ function agentNode(s: Stats, l: LoopStats, now: number): TreeNode {
   const cats = categories(l)
   const shown = cats.filter(c => c.ms > 0 && c.ms >= ms * MIN_SHARE)
   const hidden = cats.filter(c => !shown.includes(c))
-  const children: TreeNode[] = shown.map(c => ({ kind: 'cat', label: c.label, detail: topOf(c), ms: c.ms, children: [] }))
+  const children: TreeNode[] = shown.map(c => ({ kind: 'cat', label: categoryDef(c.id).label, detail: topOf(c), ms: c.ms, children: [] }))
   const restMs = hidden.reduce((a, c) => a + c.ms, 0)
-  if (restMs > 0) children.push({ kind: 'cat', label: `· More (${hidden.length})`, detail: hidden.map(c => c.label).join(', '), ms: restMs, children: [] })
+  if (restMs > 0) children.push({ kind: 'cat', label: `· More (${hidden.length})`, detail: hidden.map(c => categoryDef(c.id).label).join(', '), ms: restMs, children: [] })
   // Lo que no es ni el modelo ni una herramienta (el engine entre pasos, hooks…),
   // para que las líneas de un agente sumen su tiempo. La espera a subagentes no cuenta: su cronómetro se pausa.
   const counted = cats.reduce((a, c) => a + c.ms, 0)

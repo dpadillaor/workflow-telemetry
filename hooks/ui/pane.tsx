@@ -3,15 +3,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 
-import type { TelemetryView, TreeLine } from '../types'
-import { bar, clock, statusColor, statusIcon } from './lib/format'
-import { EMPTY_VIEW } from './lib/view'
+import type { TelemetryView, TreeLine } from '../../types'
+import { bar, clock, statusColor, statusIcon } from './format'
+import { EMPTY_VIEW } from '../telemetry/view'
 
 export const PANE_ID = 'timings'
 export const PANE_TITLE = 'Timings'
 
 // Cambia la etiqueta si cambia la forma de TelemetryView.
-const viewAtom = atom({ plugin: 'workflow-telemetry', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-8' })
+const viewAtom = atom({ plugin: 'workflow-telemetry', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-9' })
 
 export async function publishView($: EngineInterface, view: TelemetryView): Promise<void> {
   await update($, viewAtom, () => view)
@@ -76,7 +76,7 @@ export async function renderPane($: EngineInterface, e: RenderInput) {
         </Box>
         {isAgent ? (
           <Box width={STATUS_W} flexShrink={0}>
-            <Text color={statusColor(l.status)}>{statusIcon(l).trim()}</Text>
+            <Text color={statusColor(l.status)}>{statusIcon(l)}</Text>
           </Box>
         ) : null}
         <Box width={ICON_W} flexShrink={0}>

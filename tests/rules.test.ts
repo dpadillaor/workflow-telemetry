@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { classifyBash } from '../hooks/lib/classify'
-import { hash, lockGroupOf } from '../hooks/lib/locks'
-import { fileToolAllowed, worktreeAllowed } from '../hooks/lib/permissions'
+import { fileToolAllowed, worktreeAllowed } from '../hooks/approvals/rules'
+import { lockGroupOf } from '../hooks/lock/groups'
+import { hash } from '../hooks/lock/lock'
+import { classifyBash } from '../hooks/telemetry/classify'
 
 const ROOT = '/home/u/repos/app'
 const RULES = { autoDirs: ['tooling'], worktreeDirs: ['.claude/worktrees'] }
@@ -164,7 +165,7 @@ test('lectura solo si todo el comando lee: tuberías y opciones que escriben van
   const cases: [string, string, string][] = [
     ['cat f | tee out', 'other', 'tee'],
     ['grep -l x src | xargs rm', 'other', 'xargs'],
-    ['ls -la | sort | uniq > out', 'other', 'sort'],
+    ['ls -la | sort | uniq > out', 'other', 'uniq'], // sort es un filtro que lee; uniq escribe en out
     ['rg foo src | head -5', 'read', 'rg'],
     ['cd src && ls', 'read', 'ls'],
     ['grep x && pnpm test', 'tests', 'pnpm test'],
@@ -187,4 +188,19 @@ test('lectura solo si todo el comando lee: tuberías y opciones que escriben van
     expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
   }
   expect(lockGroupOf('grep x f > /dev/null && pnpm db:migrate')).toBe('quality-and-db')
+})
+
+test('los filtros (sort, uniq, cut, jq, tr…) no rompen la lectura', async () => {
+  const cases: [string, string, string][] = [
+    ['grep x f | sort | uniq -c', 'read', 'grep'],
+    ['rg -o "id: \\d+" src | cut -d: -f2 | sort -n | head', 'read', 'rg'],
+    ['cat a.json | jq .name | tr a-z A-Z', 'read', 'cat'],
+    ['sort -o out f', 'other', 'sort'],
+    ['uniq a b', 'other', 'uniq'],
+    // Límite: un `>` en un programa de awk cuenta como escritura aunque sea una comparación.
+    ["awk '$1 > 5' f", 'other', 'awk'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
 })
