@@ -69,7 +69,8 @@ function patternMap(v: unknown, key: string, problems: string[]): Record<string,
     problems.push(`${key}: expected an object of pattern lists`)
     return undefined
   }
-  const out: Record<string, string[]> = {}
+  // Sin prototipo: un nombre como `__proto__` o `constructor` (el fichero lo escribe el repo) es una clave más.
+  const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>
   for (const [name, list] of Object.entries(v)) {
     if (!Array.isArray(list) || !list.every(p => typeof p === 'string' && p.trim() !== '')) {
       problems.push(`${key}.${name}: expected a list of non-empty strings`)

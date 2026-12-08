@@ -199,3 +199,15 @@ test('el mod usa el fichero del proyecto: categoría en el panel y lock del grup
   expect(locks.some(p => p.endsWith('-quality-and-db.lock'))).toBe(true)
   expect(toasts).toEqual([])
 })
+
+test('nombres traicioneros: un grupo «constructor» es un grupo más; «__proto__» no es nombre válido', async () => {
+  const { config, problems } = parseProjectConfig('{"locks":{"constructor":["make db"]},"categories":{"__proto__":["y"],"constructor":["z"]}}')
+  expect(config).toBeDefined()
+  expect(problems.some(p => p.includes('categories.__proto__') && p.includes('categories.constructor'))).toBe(true)
+  const groups = lockGroups(config?.locks ?? {})
+  expect(lockGroupOf('make db', groups)).toBe('constructor')
+  expect(lockGroupOf('ls', groups)).toBeUndefined()
+  expect(classifyBash('ls', categoryRules(config?.categories ?? {})).category).toBe('read')
+  // Un grupo «__proto__» invalida el fichero entero (aviso y valores por defecto), sin romper nada.
+  expect(parseProjectConfig('{"locks":{"__proto__":["make x"]}}').config).toBeUndefined()
+})

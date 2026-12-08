@@ -26,7 +26,9 @@ export function lockGroups(project: LockPatterns = {}): LockGroups {
   let groups = COMPILED.get(project)
   if (!groups) {
     const names = [...new Set([...Object.keys(project), ...Object.keys(DEFAULT_LOCKS)])]
-    groups = names.map(name => ({ name, patterns: compilePatterns([...(project[name] ?? []), ...(DEFAULT_LOCKS[name] ?? [])]) }))
+    // Solo claves propias: un grupo llamado `constructor` no debe leer lo heredado de Object.
+    const own = (m: LockPatterns, name: string) => (Object.hasOwn(m, name) ? (m[name] ?? []) : [])
+    groups = names.map(name => ({ name, patterns: compilePatterns([...own(project, name), ...own(DEFAULT_LOCKS, name)]) }))
     COMPILED.set(project, groups)
   }
   return groups
