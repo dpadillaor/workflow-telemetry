@@ -1,17 +1,17 @@
 import { expect, test } from 'claude-code/testing'
 
 import { fileToolAllowed, worktreeAllowed } from '../hooks/approvals/rules'
-import { lockGroupOf } from '../hooks/lock/groups'
 import { hash } from '../hooks/lock/lock'
-import { classifyBash } from '../hooks/telemetry/classify'
+import { classifySpec as classifyBash, lockGroupSpec as lockGroupOf } from './spec-studio'
 
 const ROOT = '/home/u/repos/app'
+// Los casos usan el fichero de proyecto de spec-studio (tests/spec-studio.ts): sus nombres no son de por defecto.
 const RULES = { autoDirs: ['tooling'], worktreeDirs: ['.claude/worktrees'] }
 
 test('Bash se clasifica por intención, sin envoltorios', async () => {
   const cases: [string, string, string][] = [
     ['scripts/check.sh --fast main', 'gate', 'check.sh --fast'],
-    ['bash scripts/check.sh', 'gate', 'check.sh (full)'],
+    ['bash scripts/check.sh', 'gate', 'check.sh'],
     ['corepack pnpm verify', 'gate', 'pnpm verify'],
     ['git worktree add ../x', 'git', 'git worktree'],
     ['scripts/git-cleanup.sh --yes', 'git', 'git-cleanup.sh'],
@@ -234,7 +234,7 @@ test('todo lo que cambia ficheros es escribir, salvo lo que ya tiene su categor�
     ['echo a | xargs -n 1 grep x', 'read', 'grep'],
     ['ls | xargs -I {} foo {}', 'other', 'foo'],
     // Lo que tiene su línea la conserva aunque escriba; la prioridad decide entre segmentos.
-    ['rm -rf x && scripts/check.sh', 'gate', 'check.sh (full)'],
+    ['rm -rf x && scripts/check.sh', 'gate', 'check.sh'],
     ["cat > f <<'EOF'\nhola\nEOF\npnpm test", 'tests', 'pnpm test'],
     ['cp a b && git add .', 'git', 'git add'],
     ['pnpm vitest run > out.txt', 'tests', 'pnpm vitest'],

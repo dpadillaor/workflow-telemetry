@@ -50,7 +50,7 @@ function categories(l: LoopStats, now: number): Cat[] {
   return [...cats.values()].sort((a, b) => b.ms - a.ms)
 }
 
-/** «check.sh --fast ×4, check.sh (full) ×1»: los dos que más tiempo comieron. */
+/** «check.sh --fast ×4, pnpm verify ×1»: los dos que más tiempo comieron. */
 function topOf(c: Cat): string {
   if (categoryDef(c.id).hideDetail) return ''
   return c.leaves

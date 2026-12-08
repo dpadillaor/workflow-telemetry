@@ -1,7 +1,11 @@
 // Tabla única de categorías de tiempo: cada línea del panel es una entrada.
 // Añadir una categoría es añadir una entrada aquí; el clasificador de Bash y el árbol la leen.
+// Solo lleva lo general; lo propio de un proyecto (su gate, sus scripts) va en su
+// `.claude/workflow-telemetry.json` y llega como patrones (categoryRules).
 
-import { DB_SCRIPTS, DB_VERBS, GATE_SCRIPTS, GATE_VERBS, INSTALL_VERBS } from '../shell/commands'
+import { INSTALL_VERBS } from '../shell/commands'
+import { compilePatterns } from '../shell/patterns'
+import type { CommandPattern } from '../shell/patterns'
 import { SUBAGENT_TOOLS, WRITE_TOOLS } from '../tools'
 
 export type CategoryId =
@@ -39,6 +43,11 @@ type CategorySpec = {
    * (`cargo fmt`, `ruff format`); frente a cualquier otra gana el comando (`prisma format` es db).
    */
   subcommands?: readonly string[]
+  /**
+   * Patrones de comando (shell/patterns.ts) que caen aquí antes que por nombre: `make check`.
+   * Los de un proyecto se suman a estos.
+   */
+  patterns?: readonly string[]
   /** Herramientas (no Bash) que caen aquí. */
   tools?: (tool: string) => boolean
   /** Si la línea lista al lado lo que más tiempo comió; Thinking no, es una sola cosa. */
@@ -61,15 +70,16 @@ const FORMATTERS = ['oxfmt', 'prettier', 'format', 'fmt', 'gofmt', 'black', 'rus
 // El orden es la prioridad: primero las categorías de Bash (la de arriba gana), luego las de
 // herramientas y fases del modelo, que no compiten con nada.
 const TABLE: readonly CategorySpec[] = [
-  { id: 'gate', label: '🚦 Quality gate', commands: [...GATE_VERBS, ...GATE_SCRIPTS] },
+  // El gate de cada proyecto lo dice su fichero; por defecto solo los nombres de costumbre.
+  { id: 'gate', label: '🚦 Quality gate', patterns: ['make check', 'make verify', 'just check', 'pre-commit run', 'lefthook run'] },
   {
-    id: 'tests', label: '🧪 Tests', prefixes: ['test:'],
-    commands: ['vitest', 'jest', 'pytest', 'test', 'playwright', 'e2e', 'mocha', 'test-fast.sh'],
+    id: 'tests', label: '🧪 Tests', prefixes: ['test:'], patterns: ['make test'],
+    commands: ['vitest', 'jest', 'pytest', 'test', 'playwright', 'e2e', 'mocha'],
   },
-  { id: 'db', label: '💾 DB/schema', prefixes: ['db:'], commands: ['prisma', ...DB_VERBS, 'db:push', 'db:seed', ...DB_SCRIPTS] },
+  { id: 'db', label: '💾 DB/schema', commands: ['prisma', 'drizzle-kit', 'alembic', 'knex', 'sequelize', 'psql'] },
   // Types: que los tipos cuadren. Lint: errores y malas prácticas. Format: el formato del código.
   { id: 'types', label: '🔤 Types', prefixes: ['typecheck', 'types'], commands: ['tsc', 'typecheck', 'mypy', 'pyright', 'vue-tsc'] },
-  { id: 'lint', label: '🧹 Lint', prefixes: ['lint'], commands: ['oxlint', 'eslint', 'ruff', 'biome', 'spec:check', 'lint', 'clippy', 'golangci-lint'] },
+  { id: 'lint', label: '🧹 Lint', prefixes: ['lint'], commands: ['oxlint', 'eslint', 'ruff', 'biome', 'lint', 'clippy', 'golangci-lint'] },
   { id: 'format', label: '🎨 Format', prefixes: ['format'], commands: FORMATTERS, subcommands: FORMATTERS },
   {
     id: 'deps', label: '📦 Deps/build', prefixes: ['build'],
@@ -77,7 +87,7 @@ const TABLE: readonly CategorySpec[] = [
     runnerVerbs: [...INSTALL_VERBS, 'remove', 'update', 'up'],
   },
   { id: 'gh', label: '🐙 GitHub (gh)', commands: ['gh'] },
-  { id: 'git', label: '🌿 Git', commands: ['git', 'git-cleanup.sh'] },
+  { id: 'git', label: '🌿 Git', commands: ['git'] },
   // Python: generar el script (fase del modelo) más ejecutarlo (Bash); el clasificador lo reconoce aparte.
   { id: 'python', label: '🐍 Python' },
   // Escribir: todo lo que cambia ficheros en tu ordenador. Las herramientas (Edit, Write…) y los Bash
@@ -100,6 +110,28 @@ const TABLE: readonly CategorySpec[] = [
 
 /** La tabla, ya en orden de prioridad. */
 export const CATEGORIES: readonly CategoryDef[] = TABLE.map((c, i) => ({ ...c, priority: i + 1 }))
+
+/** Las categorías en que puede caer un Bash: las que un proyecto puede ampliar con patrones. */
+export const BASH_CATEGORIES: ReadonlySet<CategoryId> = new Set(['gate', 'tests', 'db', 'types', 'lint', 'format', 'deps', 'gh', 'git', 'python', 'writing', 'read', 'other'])
+
+/** Categoría → patrones, tal como se escriben en el fichero del proyecto. */
+export type CategoryPatterns = Readonly<Partial<Record<CategoryId, readonly string[]>>>
+/** Los patrones de cada categoría ya compilados, en orden de prioridad; solo las que tienen alguno. */
+export type CategoryRules = readonly { id: CategoryId; patterns: readonly CommandPattern[] }[]
+
+const RULES = new WeakMap<CategoryPatterns, CategoryRules>()
+
+/** Los patrones de la tabla sumados a los de un proyecto. */
+export function categoryRules(project: CategoryPatterns = {}): CategoryRules {
+  let rules = RULES.get(project)
+  if (!rules) {
+    rules = CATEGORIES
+      .map(c => ({ id: c.id, patterns: compilePatterns([...(c.patterns ?? []), ...(project[c.id] ?? [])]) }))
+      .filter(r => r.patterns.length > 0)
+    RULES.set(project, rules)
+  }
+  return rules
+}
 
 const BY_ID = new Map(CATEGORIES.map(c => [c.id, c]))
 

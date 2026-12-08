@@ -3,8 +3,6 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import type { LockGroup } from './groups'
-
 /** FNV-1a de 32 bits en hex: estable y sin dependencias. */
 export function hash(text: string): string {
   let h = 0x811c9dc5
@@ -15,7 +13,7 @@ export function hash(text: string): string {
   return h.toString(16).padStart(8, '0')
 }
 
-export function lockPath(dir: string, repoRoot: string, group: LockGroup): string {
+export function lockPath(dir: string, repoRoot: string, group: string): string {
   return `${dir.replace(/\/$/, '')}/claude-lock-${hash(repoRoot)}-${group}.lock`
 }
 

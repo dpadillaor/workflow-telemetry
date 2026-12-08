@@ -4,6 +4,7 @@
 
 import { WRITE_TOOLS } from '../tools'
 import { FILE_WRITERS, classifyBash, isPythonCommand } from './classify'
+import type { CategoryRules } from './categories'
 import type { OpenPhase, Phase } from './stats'
 
 /** Lo que el tracker mira de cada trozo del stream (los demás campos no le importan). */
@@ -54,13 +55,16 @@ function partialCommand(json: string): string | undefined {
   }
 }
 
-/** Los argumentos de un Bash escriben ficheros (y no es Python, que tiene su propia fase). */
-export function isWriteArgs(json: string): boolean {
+/**
+ * Los argumentos de un Bash escriben ficheros (y no es Python, que tiene su propia fase). Con las
+ * reglas del proyecto, para que coincida con la categoría que tendrá al ejecutarse.
+ */
+export function isWriteArgs(json: string, rules?: CategoryRules): boolean {
   const command = commandOf(json)
-  if (command !== undefined) return classifyBash(command).category === 'writing'
+  if (command !== undefined) return classifyBash(command, rules).category === 'writing'
   // A medias: la pista, y que lo que ya se ve no tenga una línea propia (`rm -rf x && pnpm install` es deps).
   const partial = partialCommand(json)
-  return partial !== undefined && !isPythonArgs(json) && WRITE_HINT.test(partial) && classifyBash(partial).category === 'writing'
+  return partial !== undefined && !isPythonArgs(json) && WRITE_HINT.test(partial) && classifyBash(partial, rules).category === 'writing'
 }
 
 export class PhaseTracker {
@@ -69,7 +73,13 @@ export class PhaseTracker {
   /** Argumentos del bloque Bash en curso: si ejecuta Python, generarlos es escribir un script. */
   private bashJson: string | undefined
 
-  constructor(now: number, private readonly sink: PhaseSink, private readonly onOpen?: OpenSink) {
+  constructor(
+    now: number,
+    private readonly sink: PhaseSink,
+    private readonly onOpen?: OpenSink,
+    /** Las reglas de categoría del proyecto, cuando ya se tienen (si no, las de por defecto). */
+    private readonly rulesNow: () => CategoryRules | undefined = () => undefined,
+  ) {
     this.since = now
     this.onOpen?.({ phase: this.phase, since: now })
   }
@@ -107,14 +117,14 @@ export class PhaseTracker {
     const json = this.bashJson
     if (this.phase !== 'toolArgs' || json === undefined || json.length > PEEK_CHARS) return
     if (isPythonArgs(json)) this.onOpen?.({ phase: 'pythonWrite', since: this.since })
-    else if (isWriteArgs(json)) this.onOpen?.({ phase: 'fileWrite', since: this.since })
+    else if (isWriteArgs(json, this.rulesNow())) this.onOpen?.({ phase: 'fileWrite', since: this.since })
   }
 
   /** En qué fase suma el bloque en curso: los argumentos de un Bash que ejecuta Python o escribe ficheros no son pensar. */
   private closingPhase(): Phase {
     if (this.phase !== 'toolArgs' || this.bashJson === undefined) return this.phase
     if (isPythonArgs(this.bashJson)) return 'pythonWrite'
-    return isWriteArgs(this.bashJson) ? 'fileWrite' : 'toolArgs'
+    return isWriteArgs(this.bashJson, this.rulesNow()) ? 'fileWrite' : 'toolArgs'
   }
 
   private switchTo(p: Phase, now: number): void {

@@ -2,6 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { PhaseTracker, isPythonArgs, isWriteArgs } from '../hooks/telemetry/phases'
 import type { Phase } from '../hooks/telemetry/stats'
+import { categoryRules } from '../hooks/telemetry/categories'
+import { SPEC_STUDIO } from './spec-studio'
 
 /** Un tracker que apunta cada fase cerrada: [fase, ms, llamadas]. */
 function track(start = 0) {
@@ -109,4 +111,12 @@ test('en directo, escribir solo por un comando que siempre escribe al inicio de 
   // Lo que ya se ve tiene su línea: deps gana a rm, como al cerrar.
   expect(isWriteArgs('{"command":"rm -rf x && pnpm install')).toBe(false)
   expect(isWriteArgs('{"command":"echo rm -rf')).toBe(false)
+})
+
+test('los argumentos de un Bash usan las reglas del proyecto: un gate que vuelca a un log no es escribir', async () => {
+  const json = JSON.stringify({ command: './scripts/check.sh > log.txt 2>&1' })
+  // Sin el fichero del proyecto, check.sh no es nada y el `>` lo hace escritura…
+  expect(isWriteArgs(json)).toBe(true)
+  // …con él, es el gate: generarlo es pensar, como el resto de argumentos.
+  expect(isWriteArgs(json, categoryRules(SPEC_STUDIO.categories))).toBe(false)
 })

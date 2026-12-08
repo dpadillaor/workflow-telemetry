@@ -4,7 +4,9 @@
 import type { On } from 'claude-code'
 
 import { repoRootOf } from '../paths'
-import { lockGroupOf } from './groups'
+import { engineFiles, projectConfig } from '../project-config'
+import type { ProjectSource } from '../project-config'
+import { lockGroupOf, lockGroups } from './groups'
 import { acquire, lockPath, release } from './lock'
 import type { Held } from './lock'
 
@@ -26,12 +28,13 @@ export type LockHooks = {
 /**
  * Se registra después de la telemetría, así su `tool.run` queda por dentro: la telemetría ya
  * midió el permiso y empezó a contar la herramienta, y la cola es una pausa que no cuenta.
+ * `project`: el fichero del proyecto, que añade sus grupos a los de por defecto.
  */
-export function registerLock(on: On, cfg: LockConfig, hooks: LockHooks): void {
+export function registerLock(on: On, cfg: LockConfig, hooks: LockHooks, project: ProjectSource): void {
   if (!cfg.enabled) return
   on('tool.run', { tool: 'Bash' }, async ($, e, next) => {
     // Un Bash en segundo plano no toma lock: la llamada vuelve al instante.
-    const group = e.run_in_background === true ? undefined : lockGroupOf(e.command)
+    const group = e.run_in_background === true ? undefined : lockGroupOf(e.command, lockGroups((await projectConfig(engineFiles($), project)).locks))
     if (!group) return next(e)
     const root = repoRootOf(await $.session.root())
     let held: Held | undefined

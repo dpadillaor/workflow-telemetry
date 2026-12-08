@@ -1,10 +1,13 @@
 // Clasifica un comando Bash por su intención real, quitando envoltorios
 // (pnpm exec, npx, uv run, corepack, variables de entorno, bash scripts/x.sh).
-// Qué comandos caen en cada categoría lo dice la tabla de categories.ts.
+// Qué comandos caen en cada categoría lo dice la tabla de categories.ts, más los patrones
+// del proyecto (categoryRules), que llegan como datos.
 
-import { RUNNERS, base, segments, unquote, unwrap } from '../shell/parse'
-import { CATEGORIES, VERB_COMMANDS, categoryDef } from './categories'
-import type { CategoryDef, CategoryId } from './categories'
+import { RUNNERS, base, invocation, segments, unquote, unwrap } from '../shell/parse'
+import type { Invocation } from '../shell/parse'
+import { bestMatch } from '../shell/patterns'
+import { CATEGORIES, VERB_COMMANDS, categoryDef, categoryRules } from './categories'
+import type { CategoryDef, CategoryId, CategoryRules } from './categories'
 
 export type Classified = { category: CategoryId; sub: string }
 
@@ -21,15 +24,23 @@ const READ = categoryDef('read')
 
 /** Python ejecutado: `python3 -`, `python x.py`, `python -c`… (no `python -m pytest`, que es tests). */
 export function isPythonCommand(command: string): boolean {
-  return segments(command).some(s => classifyTokens(unwrap(s))?.category === 'python')
+  return segments(command).some(s => classifyTokens(invocation(s), categoryRules())?.category === 'python')
 }
 
-/** Un segmento ya sin envoltorios. Si lee, no hace nada o es «otro» pero redirige a un fichero, escribe. */
-function classifyTokens(t: string[]): Classified | undefined {
+/**
+ * Un segmento ya sin envoltorios. Primero los patrones (los del proyecto y los de la tabla, por
+ * prioridad); luego por nombre. Si lee, no hace nada o es «otro» pero redirige a un fichero, escribe.
+ */
+function classifyTokens(inv: Invocation, rules: CategoryRules): Classified | undefined {
+  const t = inv.words
   if (t.length === 0) return undefined
+  for (const r of rules) {
+    const m = bestMatch(r.patterns, inv)
+    if (m) return { category: r.id, sub: m.words.join(' ') }
+  }
   const [head = '', ...rest] = t
   const name = base(head)
-  const found = classifyCommand(name, rest)
+  const found = classifyCommand(name, rest, rules)
   // `echo x > f`, `cat > f <<'EOF'`, `grep x f > out`; lo que tiene su propia categoría la conserva.
   if ((found === undefined || found.category === 'read' || found.category === 'other') && writesFile(t)) return writing(name)
   return found
@@ -37,9 +48,8 @@ function classifyTokens(t: string[]): Classified | undefined {
 
 const writing = (sub: string): Classified => ({ category: 'writing', sub })
 
-function classifyCommand(name: string, rest: string[]): Classified | undefined {
+function classifyCommand(name: string, rest: string[], rules: CategoryRules): Classified | undefined {
   if (NOISE.has(name)) return undefined
-  if (name === 'check.sh') return { category: 'gate', sub: rest.includes('--fast') ? 'check.sh --fast' : 'check.sh (full)' }
   if ((name === 'cargo' || name === 'go') && rest[0] === 'test') return { category: 'tests', sub: `${name} test` }
   if (/^python(\d+(\.\d+)?)?$/.test(name)) {
     if (rest[0] === '-m' && rest[1]) return classifyName(rest[1], rest.slice(2), name)
@@ -47,7 +57,7 @@ function classifyCommand(name: string, rest: string[]): Classified | undefined {
   }
   if (RUNNERS.has(name)) return classifyRunner(name, rest)
   if (FILE_WRITERS.has(name)) return writing(name)
-  if (name === 'xargs') return classifyXargs(rest)
+  if (name === 'xargs') return classifyXargs(rest, rules)
   // `tee f` escribe (`tee /dev/null` no); `dd of=f` también; `perl -i` cambia ficheros en su sitio.
   if (name === 'tee') return rest.some(r => !r.startsWith('-') && !r.startsWith('>(') && !NOT_FILES.test(r)) ? writing(name) : { category: 'other', sub: name }
   if (name === 'dd') return rest.some(r => r.startsWith('of=') && !NOT_FILES.test(r.slice(3))) ? writing(name) : { category: 'other', sub: name }
@@ -130,10 +140,10 @@ function editsFiles(name: string, rest: string[]): boolean {
 }
 
 /** `xargs rm` escribe; `xargs <otro>` es lo que sea ese comando, si se reconoce; si no, otro. */
-function classifyXargs(rest: string[]): Classified {
+function classifyXargs(rest: string[], rules: CategoryRules): Classified {
   let i = 0
   while (i < rest.length && (rest[i] ?? '').startsWith('-')) i += XARGS_VALUE_FLAGS.has(rest[i] ?? '') ? 2 : 1
-  return classifyTokens(rest.slice(i)) ?? { category: 'other', sub: 'xargs' }
+  return classifyTokens({ words: rest.slice(i), isScript: false }, rules) ?? { category: 'other', sub: 'xargs' }
 }
 
 /** Un script de sed con el comando `w`/`W` (o el flag `w` de `s///w f`): escribe un fichero. */
@@ -194,10 +204,10 @@ function classifyName(name: string, rest: string[], runner?: string): Classified
   return { category: c.id, sub: runner ? `${runner} ${name}` : name }
 }
 
-/** Clasifica un comando completo: el segmento de mayor prioridad gana. */
-export function classifyBash(command: string): Classified {
+/** Clasifica un comando completo: el segmento de mayor prioridad gana. `rules`: los patrones del proyecto. */
+export function classifyBash(command: string, rules: CategoryRules = categoryRules()): Classified {
   const found = segments(command)
-    .map(s => classifyTokens(unwrap(s)))
+    .map(s => classifyTokens(invocation(s), rules))
     .filter((c): c is Classified => c !== undefined)
   if (found.length === 0) return { category: 'other', sub: base(unwrap(command)[0] ?? 'bash') }
   // Lectura solo si todo lo que hace es leer (o ruido: cd, echo…): `cat f | tee out` escribe.

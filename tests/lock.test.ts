@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { SPEC_STUDIO_JSON, SPEC_STUDIO_STAT, projectFileOf } from './spec-studio'
+
 const ROOT = '/home/u/repos/app'
 const PANE = {
   plugin: 'workflow-telemetry',
@@ -24,8 +26,9 @@ test('en la cola del semáforo el agente sale «queued» y ese tiempo no cuenta'
   on('session.root', () => ({ value: ROOT }))
   // El lock está cogido por otra sesión la primera vez; a la segunda, libre.
   on('fs.write', () => ({ value: writes++ === 0 ? { isSet: false, version: 3 } : { isSet: true, version: 4 } }) as never)
-  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: Date.now(), isLink: false, version: 3 } }) as never)
-  on('fs.read', () => ({ value: JSON.stringify({ owner: 'otra sesión · pnpm verify' }) }) as never)
+  // `pnpm verify` toma lock por el fichero de proyecto de spec-studio; el resto es el fichero del lock.
+  on('fs.stat', (_, e) => ({ value: e.path === projectFileOf(ROOT) ? SPEC_STUDIO_STAT : { kind: 'file', size: 1, mtimeMs: Date.now(), isLink: false, version: 3 } }) as never)
+  on('fs.read', (_, e) => ({ value: e.path === projectFileOf(ROOT) ? SPEC_STUDIO_JSON : JSON.stringify({ owner: 'otra sesión · pnpm verify' }) }) as never)
   on('fs.remove', () => ({ value: { isDeleted: true, version: 4 } }))
   on('ui.toast', () => ({ value: undefined }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))

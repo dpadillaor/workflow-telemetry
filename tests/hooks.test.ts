@@ -2,6 +2,8 @@ import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { SPEC_STUDIO_JSON, SPEC_STUDIO_STAT, projectFileOf } from './spec-studio'
+
 const ROOT = '/home/u/repos/app'
 const run = (args: string) => ({
   command: 'timings',
@@ -215,6 +217,12 @@ test('un subagente es worktree por su carpeta de trabajo, no por los ficheros qu
 function lockOwnerRig(on: On, $: Engine) {
   let written = ''
   on('session.root', () => ({ value: ROOT }))
+  // `pnpm verify` toma lock por el fichero de proyecto de spec-studio.
+  on('fs.stat', (_, e) => {
+    if (e.path !== projectFileOf(ROOT)) throw new Error('ENOENT')
+    return { value: SPEC_STUDIO_STAT }
+  })
+  on('fs.read', () => ({ value: SPEC_STUDIO_JSON }))
   on('fs.write', (_, e) => {
     written = e.text
     return { value: { isSet: true, version: 1 } }

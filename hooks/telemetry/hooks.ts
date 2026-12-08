@@ -4,9 +4,12 @@
 
 import type { AgentInfo, EngineInterface, On } from 'claude-code'
 
+import { engineFiles, projectConfig } from '../project-config'
+import type { ProjectSource } from '../project-config'
 import { SUBAGENT_TOOLS } from '../tools'
 import { PANE_ID, PANE_TITLE, renderPane, resetCollapsed } from '../ui/pane'
-import { toolKey } from './categories'
+import { categoryRules, toolKey } from './categories'
+import type { CategoryRules } from './categories'
 import { classifyBash } from './classify'
 import { labelOf, promptHead } from './names'
 import { endPermissionAsk, registerPermissionPause } from './permission-pause'
@@ -133,9 +136,11 @@ async function openPane($: EngineInterface, t: Telemetry) {
   return opened
 }
 
-export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boolean): void {
+/** `project`: el fichero del proyecto, que dice en qué categoría caen sus comandos propios. */
+export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boolean, project: ProjectSource): void {
   on('session.start', async ($, e, next) => {
     t.startCwd ??= e.cwd
+    projectConfig(engineFiles($), project, true).catch(() => undefined)
     t.ticks = 0
     t.redrawSoon = () => changed($, t, true)
     // Una versión anterior del mod ponía una línea de estado; esta no la usa: se borra la que quedara.
@@ -268,6 +273,12 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     const loop = loopOf(t.stats, e.agentId)
     loop.model = e.model
     loop.effort = typeof e.effort === 'string' ? e.effort : undefined
+    // Las reglas del proyecto (en caché): los argumentos de un Bash van a 📝 solo si al ejecutarse será writing.
+    // Sin esperar: la petición sale ya y las reglas llegan (casi siempre de la caché) antes que los argumentos.
+    let rules: CategoryRules | undefined
+    projectConfig(engineFiles($), project)
+      .then(c => (rules = categoryRules(c.categories)))
+      .catch(() => undefined)
     const stream = next(e)
     const tracker = new PhaseTracker(
       performance.now(),
@@ -276,6 +287,7 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
         if (!loop.openPhase?.closed) addPhase(loop, phase, ms, calls)
       },
       open => (loop.openPhase = open),
+      () => rules,
     )
     // Los tokens de la petición: del trozo `stop` (la respuesta acabó entera) o, si no llegó, del resultado.
     let isCounted = false
@@ -328,7 +340,7 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     if (isAsk) askFor(loop, start, true)
     if (isWait || isAsk) changed($, t, true)
     // Las herramientas de un mismo lote corren a la vez: se reparten el tiempo de pared, no lo suman.
-    const bash = e.tool === 'Bash' ? classifyBash(e.command) : undefined
+    const bash = e.tool === 'Bash' ? classifyBash(e.command, categoryRules((await projectConfig(engineFiles($), project)).categories)) : undefined
     const flight = isWait || isAsk ? undefined : toolStart(loop, toolKey(e.tool, bash), start)
     try {
       return await next(e)

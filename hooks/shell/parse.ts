@@ -97,9 +97,21 @@ function skipRunnerFlags(t: string[], from: number): number {
   return i
 }
 
+/**
+ * Un segmento ya sin envoltorios: sus palabras y si es un script de paquete
+ * (`pnpm run verify` → `verify`, que ya no lleva delante el gestor que lo lanzó).
+ */
+export type Invocation = { words: string[]; isScript: boolean }
+
 /** Quita envoltorios (`pnpm exec`, `npx`, `uv run`, `corepack`, variables, `bash x.sh`) y devuelve [ejecutable, ...args]. */
 export function unwrap(segment: string): string[] {
+  return invocation(segment).words
+}
+
+/** Como `unwrap`, pero recuerda si un gestor de paquetes lanzó el script con `run`. */
+export function invocation(segment: string): Invocation {
   let t = skipEnv(tokens(segment))
+  let isScript = false
   for (let guard = 0; guard < 6 && t.length > 0; guard++) {
     const head = t[0] ?? ''
     if (head === 'corepack' || head === 'npx' || head === 'bunx' || head === 'pnpx') t = t.slice(1)
@@ -108,9 +120,11 @@ export function unwrap(segment: string): string[] {
     else if (RUNNERS.has(head)) {
       const i = skipRunnerFlags(t, 1)
       const verb = t[i]
-      if (verb === 'exec' || verb === 'run' || verb === 'dlx' || verb === 'x') t = t.slice(skipRunnerFlags(t, i + 1))
-      else return [head, ...t.slice(i)]
+      if (verb === 'exec' || verb === 'run' || verb === 'dlx' || verb === 'x') {
+        isScript = verb === 'run'
+        t = t.slice(skipRunnerFlags(t, i + 1))
+      } else return { words: [head, ...t.slice(i)], isScript: false }
     } else break
   }
-  return t
+  return { words: t, isScript }
 }

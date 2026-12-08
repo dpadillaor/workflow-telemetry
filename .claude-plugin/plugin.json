@@ -37,7 +37,7 @@
     "lock": {
       "type": "boolean",
       "title": "Cross-agent lock",
-      "description": "Queue check.sh, verify, db:*, prisma generate, scratch-db.sh (group quality-and-db) and installs (group deps)",
+      "description": "Make agents take turns on commands that share a resource: package installs (group deps) and the groups listed under locks in the project's .claude/workflow-telemetry.json",
       "default": true
     },
     "lockDir": {
