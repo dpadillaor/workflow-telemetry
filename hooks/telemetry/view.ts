@@ -29,7 +29,13 @@ export function buildSlowest(s: Stats): CallRow[] {
   return s.calls.slowest.map(c => rowOf(s, c))
 }
 
-/** Groups: cada categoría sumada de todos los agentes, con todas sus partes. */
-export function buildGroups(s: Stats, now: number): GroupsView {
-  return buildGroupsView(s, now)
+/**
+ * Groups: cada categoría sumada de todos los agentes, con todas sus partes; o solo las de `agentId`.
+ * Un agente que ya no existe (tras un /clear) vuelve a todos. `agents`: los del selector, en orden de
+ * creación (main primero): fijo, para que la posición `(2/5)` y las flechas no salten mientras trabajan.
+ */
+export function buildGroups(s: Stats, now: number, agentId?: string): GroupsView {
+  const id = agentId !== undefined && s.loops.has(agentId) ? agentId : undefined
+  const agents = [...s.loops.values()].map(l => ({ id: l.id, label: nameOf(l, s.title) }))
+  return { ...buildGroupsView(s, now, id), agents }
 }

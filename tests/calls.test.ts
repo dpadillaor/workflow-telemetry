@@ -106,7 +106,7 @@ test('las llamadas van en su columna antes del tiempo (el número solo) y en 56 
   expect(textWidth('Read/search')).toBeLessThanOrEqual(56 - 4 - 3 - 5 - 8 - 6 - 9)
 })
 
-test('una categoría se despliega y se pliega con su línea: 5 partes y More; se oculta con su agente plegado', async ($, on) => {
+test('una categoría se despliega y se pliega con su línea: todas sus partes, sin More; se oculta con su agente plegado', async ($, on) => {
   await rig($, on)
   const ui = await $.ui.mount(PANE)
   // Las partes: textos sangrados que no estaban antes de desplegar (los detalles de las líneas sí).
@@ -114,14 +114,14 @@ test('una categoría se despliega y se pliega con su línea: 5 partes y More; se
   const parts = async () => (await ui.findAll({ type: 'Text', text: /^ {2}\S/ })).map(t => t.text).filter(x => !before.has(x))
   await ui.press({ key: 'cat:main:read' })
   const shown = await parts()
-  expect(shown).toHaveLength(6)
-  expect(shown[5]).toBe('  More (2)')
+  expect(shown).toHaveLength(7)
+  expect(shown.some(x => x.includes('More'))).toBe(false)
   expect(await ui.find({ type: 'Text', text: /All calls/ })).toBeUndefined()
   // Plegar main esconde también lo desplegado; al desplegarlo vuelve.
   await ui.press({ key: 'agent:main' })
   expect(await parts()).toHaveLength(0)
   await ui.press({ key: 'agent:main' })
-  expect(await parts()).toHaveLength(6)
+  expect(await parts()).toHaveLength(7)
   await ui.press({ key: 'cat:main:read' })
   expect(await parts()).toHaveLength(0)
   await ui.unmount()

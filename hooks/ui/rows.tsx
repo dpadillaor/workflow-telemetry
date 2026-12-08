@@ -9,8 +9,6 @@ import { toggleMark } from './collapse'
 import { BAR_W, CALLS_W, ICON_W, MIN_NAME, PCT_W, TIME_W, bar, callsText, clock, compactTokens, fitName, reasonedText, requestsSummary, statusColor, statusIcon, textWidth } from './format'
 import { expandKey, toggleAgent, toggleCategory } from './panel-state'
 
-/** Al desplegar una categoría se ven sus partes que más tiempo comieron; el resto, en «More (N)». */
-export const TOP_PARTS = 5
 /** Flecha y punto de estado de un agente: dos columnas cada uno. */
 const TOGGLE_W = 2
 
@@ -205,10 +203,9 @@ export function treeRows($: EngineInterface, e: RenderInput, ctx: RowContext) {
     )
   }
 
-  /** Lo que se ve bajo una categoría desplegada: en Thinking su resumen, y sus TOP_PARTS partes y «More (N)». */
+  /** Lo que se ve bajo una categoría desplegada: en Thinking su resumen, y todas sus partes (sin «More»: el panel hace scroll). */
   const expansion = (l: TreeLine, owner: string, category: string) => {
     const parts = l.parts ?? []
-    const rest = parts.slice(TOP_PARTS)
     const indented = (key: string, child: RenderChildren) => (
       <Box key={key} flexDirection="row">
         {branch(l)}
@@ -221,16 +218,12 @@ export function treeRows($: EngineInterface, e: RenderInput, ctx: RowContext) {
     if (l.calls && l.reasoned !== undefined && l.avgMs !== undefined) {
       rows.push(indented(`sum:${owner}:${category}`, <Text dimColor wrap="truncate-end">{requestsSummary(l.calls, l.reasoned, l.avgMs)}</Text>))
     }
-    rows.push(...parts.slice(0, TOP_PARTS).map((p, i) => partRow(l, p, `part:${owner}:${category}:${i}`)))
-    if (rest.length > 0) {
-      const calls = rest.reduce((n, p) => n + (p.calls ?? 0), 0)
-      rows.push(partRow(l, { name: `More (${rest.length})`, ms: rest.reduce((a, p) => a + p.ms, 0), calls: calls || undefined }, `more:${owner}:${category}`))
-    }
+    rows.push(...parts.map((p, i) => partRow(l, p, `part:${owner}:${category}:${i}`)))
     return rows
   }
 
   /**
-   * Una categoría: si es de verdad (no «More» ni «Overhead»), icono y nombre son un botón sin marco
+   * Una categoría: si es de verdad (no «Overhead»), icono y nombre son un botón sin marco
    * que la despliega. Dentro de un botón el recorte del motor no actúa: el nombre se recorta a mano.
    */
   const categoryRow = (l: TreeLine) => {

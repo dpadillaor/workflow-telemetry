@@ -23,7 +23,8 @@ test('las pestañas se acortan cuando no caben: Tree│Calls│Slow│Grp', asyn
   expect(full.names.join(full.separator)).toBe('Tree │ Calls │ Slowest │ Groups')
   const short = tabLabels(40)
   expect(short.names.join(short.separator)).toBe('Tree│Calls│Slow│Grp')
-  expect(textWidth(full.names.join(full.separator))).toBeLessThan(TABS_FULL_MIN)
+  // Con el atajo que el motor pinta delante de cada una (`1: `).
+  expect(textWidth(full.names.join(full.separator)) + 3 * full.names.length).toBeLessThan(TABS_FULL_MIN)
 })
 
 test('Groups suma todos los agentes: la misma parte una vez, con llamadas, tiempo y la más lenta; suman el 100 %', async () => {
@@ -66,7 +67,9 @@ test('Groups suma todos los agentes: la misma parte una vez, con llamadas, tiemp
 test('Groups en una línea: a 56 caben todas las columnas; a 40 se quita max; más estrecho, avg y luego el %', async () => {
   expect(groupsLayout(56)).toEqual({ max: true, avg: true, pct: true, bar: true })
   expect(groupsLayout(40)).toEqual({ max: false, avg: true, pct: true, bar: false })
-  expect(groupsLayout(35)).toEqual({ max: false, avg: false, pct: true, bar: false })
+  // Las partes reservan el mismo hueco que el % de la cabecera (para alinear): a 36 cabe, a 35 ya no.
+  expect(groupsLayout(36)).toEqual({ max: false, avg: false, pct: true, bar: false })
+  expect(groupsLayout(35)).toEqual({ max: false, avg: false, pct: false, bar: false })
   expect(groupsLayout(24)).toEqual({ max: false, avg: false, pct: false, bar: false })
 })
 

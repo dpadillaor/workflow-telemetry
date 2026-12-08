@@ -6,7 +6,7 @@ import { loopOf, newStats, noteCall, toolEnd, toolStart } from '../hooks/telemet
 import { buildGroupsView } from '../hooks/telemetry/tree'
 import { lockGroupOf, lockGroups } from '../hooks/lock/groups'
 import { COMMAND_HEAD_MAX, commandHead } from '../hooks/shell/parse'
-import { PART_TIME_W, STAT_W, averageMs } from '../hooks/ui/groups'
+import { GROUP_TIME_W, STAT_W, averageMs } from '../hooks/ui/groups'
 import { compactClock, fitRows, shortDuration, textWidth } from '../hooks/ui/format'
 
 const ROOT = '/home/u/repos/app'
@@ -41,7 +41,7 @@ test('de una hora en adelante, avg/max y el tiempo de las partes van sin segundo
   expect(shortDuration(hour)).toBe('1h02')
   for (const ms of [hour, 99 * 3_600_000]) {
     expect(textWidth(`avg ${shortDuration(ms)}`)).toBeLessThan(STAT_W)
-    expect(textWidth(compactClock(ms))).toBeLessThan(PART_TIME_W)
+    expect(textWidth(compactClock(ms))).toBeLessThan(GROUP_TIME_W)
   }
 })
 

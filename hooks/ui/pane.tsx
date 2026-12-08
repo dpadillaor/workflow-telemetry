@@ -14,7 +14,6 @@ import { showsReasoned, treeRows } from './rows'
 
 export { fitName } from './format'
 export { resetPanel } from './panel-state'
-export { TOP_PARTS } from './rows'
 
 export const PANE_ID = 'timings'
 export const PANE_TITLE = 'Timings'
@@ -27,7 +26,8 @@ export type PaneSource = {
   /** Cuántas llamadas guarda el registro (para «… N more»). */
   callCount: () => number
   slowest: () => CallRow[]
-  groups: () => GroupsView
+  /** Groups de todos los agentes, o solo de `agentId` (si ya no existe, de todos). */
+  groups: (agentId?: string) => GroupsView
 }
 
 /** Pide que el panel vuelva a dibujarse (con la vista al día). */
@@ -49,7 +49,10 @@ const TAB_NAMES: Record<PanelView, [string, string]> = {
   slowest: ['Slowest', 'Slow'],
   groups: ['Groups', 'Grp'],
 }
-/** Por debajo de este ancho, los nombres cortos y sin espacios: `Tree│Calls│Slow│Grp`. */
+/**
+ * Por debajo de este ancho, los nombres cortos y sin espacios: `Tree│Calls│Slow│Grp`. Cada pestaña lleva
+ * su atajo (1 a 4) y el motor lo pinta delante (`1: `).
+ */
 export const TABS_FULL_MIN = 48
 
 /** Los nombres de las pestañas y su separador para un ancho de panel. */
@@ -63,7 +66,7 @@ const HEADER_ROWS = 2
 
 export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSource) {
   const { Box, Button, Text } = $.ui.resolve(e)
-  const { view, collapsed, expanded } = await readPanel($)
+  const { view, collapsed, expanded, groupsAgent } = await readPanel($)
   // El ancho y el alto del cuerpo del panel; en una superficie que no los da, un panel estrecho y todo.
   const props = e.props as { bodyColumns?: unknown; scroll?: { bodyRows?: unknown } }
   const columns = typeof props.bodyColumns === 'number' ? props.bodyColumns : DEFAULT_COLUMNS
@@ -74,7 +77,7 @@ export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSo
     <Box flexDirection="row">
       {PANEL_VIEWS.map((v, i) => [
         i > 0 ? <Text dimColor>{separator}</Text> : null,
-        <Button key={`tab:${v}`} plain onPress={() => showView($, v)}>
+        <Button key={`tab:${v}`} hotkey={String(i + 1)} plain onPress={() => showView($, v)}>
           {v === view ? <Text bold underline>{names[i]}</Text> : <Text dimColor>{names[i]}</Text>}
         </Button>,
       ])}
@@ -84,7 +87,7 @@ export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSo
     view === 'calls' ? callList($, e, src, columns, rows)
     : view === 'slowest' ? slowestList($, e, src, columns, rows)
     // Groups, entero: si no cabe, el panel hace scroll (Calls y Slowest sí recortan con «… N more»).
-    : view === 'groups' ? renderGroups($, e, src.groups(), columns)
+    : view === 'groups' ? renderGroups($, e, src.groups(groupsAgent), columns)
     : renderTree($, e, src, { collapsed, expanded, columns })
   return (
     <Box flexDirection="column" paddingTop={1}>

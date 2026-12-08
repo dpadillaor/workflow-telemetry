@@ -199,7 +199,7 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
       calls: limit => buildCalls(t.stats, limit),
       callCount: () => t.stats.calls.log.items.length,
       slowest: () => buildSlowest(t.stats),
-      groups: () => buildGroups(t.stats, now),
+      groups: agentId => buildGroups(t.stats, now, agentId),
     })
   })
 
@@ -401,7 +401,8 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
         const ms = generatedMs + Math.max(0, end - start - (queuedAt(loop, end) - queuedBefore))
         // Para Groups, la suma y la más lenta de su clave; para Calls y Slowest, un push y como mucho una inserción en 20.
         noteCall(loop.tools, key, ms)
-        recordCall(t.stats.calls, { agentId: loop.id, at: startedAt, ms, label: callLabel(e.tool, e as Record<string, unknown>, rootOf(t)), category: bash?.category ?? categoryOfTool(e.tool) })
+        // Empieza al empezar a generarla: así hora y duración cuadran.
+        recordCall(t.stats.calls, { agentId: loop.id, at: startedAt - generatedMs, ms, label: callLabel(e.tool, e as Record<string, unknown>, rootOf(t)), category: bash?.category ?? categoryOfTool(e.tool) })
       }
       changed($, t)
     }

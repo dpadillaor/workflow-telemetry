@@ -61,18 +61,18 @@ const timers = globalThis as unknown as { setTimeout: (f: () => void, ms: number
 const wait = (ms: number) => new Promise<void>(r => timers.setTimeout(r, ms))
 
 /**
- * Un paso que genera, en este orden: Edit (~320 ms), Write (~220), un Bash que escribe (~120), Python
- * inline (~420) y otro Edit (~120). Reloj real (el del engine no se puede cambiar): tiempos en mitad
- * de su décima, para que «0.3s» no dependa de unos ms de más.
+ * Un paso que genera, en este orden: Edit (~300 ms), Write (~200), un Bash que escribe (~100), Python
+ * inline (~400) y otro Edit (~100). Reloj real (el del engine no se puede cambiar): tiempos en el centro
+ * de su décima, con ±50 ms de margen para «0.3s».
  */
 function step(on: On) {
   on('turn.step', async function* (_, e) {
     const blocks: [string, string, string, number][] = [
-      ['e1', 'Edit', '{"file_path":"a.ts","old_string":"a","new_string":"b"}', 320],
-      ['w1', 'Write', '{"file_path":"b.ts","content":"x"}', 220],
-      ['b1', 'Bash', '{"command":"cat > notes.md <<\'EOF\'\\nhola\\nEOF"}', 120],
-      ['p1', 'Bash', '{"command":"python3 -c \'print(1)\'"}', 420],
-      ['e2', 'Edit', '{"file_path":"c.ts","old_string":"a","new_string":"b"}', 120],
+      ['e1', 'Edit', '{"file_path":"a.ts","old_string":"a","new_string":"b"}', 300],
+      ['w1', 'Write', '{"file_path":"b.ts","content":"x"}', 200],
+      ['b1', 'Bash', '{"command":"cat > notes.md <<\'EOF\'\\nhola\\nEOF"}', 100],
+      ['p1', 'Bash', '{"command":"python3 -c \'print(1)\'"}', 400],
+      ['e2', 'Edit', '{"file_path":"c.ts","old_string":"a","new_string":"b"}', 100],
     ]
     yield { kind: 'text', index: 0, text: 'voy' } as never
     for (const [i, [id, name, json, ms]] of blocks.entries()) {

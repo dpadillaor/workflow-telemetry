@@ -8,8 +8,8 @@ import { modelTag, nameOf } from './names'
 import { MAIN, generationAt, lifeOf, phasesAt, toolsAt } from './stats'
 import type { Bucket, LoopStats, Phase, Stats } from './stats'
 
-/** Lo que en pantalla redondea a 0 % (menos de esto del agente) va a «More». */
-const MIN_SHARE = 0.005
+/** Por debajo de esto, el Overhead de un agente es redondeo de las sumas y no se enseña. */
+const MIN_OVERHEAD_MS = 1
 
 /**
  * Una hoja de una categoría. `listed`: sale en el detalle («Edit ×3»); las fases del modelo
@@ -150,23 +150,20 @@ function childrenIndex(s: Stats): Children {
 }
 
 /**
- * Las líneas de categoría de un tiempo `ms`: las que salen al 1 % o más, `More` con el resto y
- * `Overhead` con lo que no es ni el modelo ni una herramienta, para que sumen `ms`.
+ * Las líneas de categoría de un tiempo `ms`: todas, cada una en su línea aunque salga con 0 % (sin
+ * regla de `More`: si no caben, el panel hace scroll), y `Overhead` con lo que no es ni el modelo ni
+ * una herramienta, para que sumen `ms`.
  */
 function categoryNodes(cats: Cat[], ms: number, req: Requests): TreeNode[] {
-  const shown = cats.filter(c => c.ms > 0 && c.ms >= ms * MIN_SHARE)
-  const hidden = cats.filter(c => !shown.includes(c))
-  const children: TreeNode[] = shown.map(c => ({
+  const children: TreeNode[] = cats.filter(c => c.ms > 0).map(c => ({
     kind: 'cat', category: c.id, label: categoryDef(c.id).label, ms: c.ms, ...countOf(c, req), avgMs: averageOf(c, req), parts: partsOf(c), children: [],
   }))
-  const restMs = hidden.reduce((a, c) => a + c.ms, 0)
-  if (restMs > 0) children.push({ kind: 'cat', label: `· More (${hidden.length})`, ms: restMs, children: [] })
   // Lo que no es ni el modelo ni una herramienta (el engine entre pasos, hooks…),
   // para que las líneas de un agente sumen su tiempo. La espera a subagentes no cuenta: su cronómetro se pausa.
   const counted = cats.reduce((a, c) => a + c.ms, 0)
   const overhead = ms - counted
-  // Misma regla que las demás líneas: se ve si en pantalla sale al 1 % o más.
-  if (overhead > 0 && overhead >= ms * MIN_SHARE) children.push({ kind: 'cat', label: '🔩 Overhead', ms: overhead, children: [] })
+  // Menos de un milisegundo es el redondeo de las sumas, no tiempo del engine.
+  if (overhead >= MIN_OVERHEAD_MS) children.push({ kind: 'cat', label: '🔩 Overhead', ms: overhead, children: [] })
   return children
 }
 
@@ -236,14 +233,15 @@ const GAP: TreeLine = { branch: '', kind: 'gap', label: '', ms: 0, share: 0, dep
  * La pestaña Groups: cada categoría sumada de todos los agentes, con todas sus partes (la misma parte
  * de varios agentes, una sola: tiempo y llamadas sumados, la más lenta de todas), sobre el tiempo de
  * la sesión (la suma de los agentes, sin pausas; con `Overhead`, suman el 100 %). Sin regla de `More`.
- * Se calcula al dibujar, sin guardar nada.
+ * Con `agentId`, solo ese agente: sus partes, su tiempo y su salida. Se calcula al dibujar, sin guardar nada.
  */
-export function buildGroupsView(s: Stats, now: number): GroupsView {
+export function buildGroupsView(s: Stats, now: number, agentId?: string): GroupsView {
   const merged = new Map<CategoryId, Cat>()
   const req: Requests = { requests: 0, reasoned: 0 }
   let total = 0
   let output: number | undefined
-  for (const l of s.loops.values()) {
+  const only = agentId === undefined ? undefined : s.loops.get(agentId)
+  for (const l of only ? [only] : s.loops.values()) {
     total += lifeOf(l, now)
     req.requests += l.requests
     req.reasoned += l.reasoned
@@ -262,7 +260,7 @@ export function buildGroupsView(s: Stats, now: number): GroupsView {
   }))
   const overhead = total - [...merged.values()].reduce((a, c) => a + c.ms, 0)
   if (overhead > 0) groups.push({ label: '🔩 Overhead', ms: overhead, share: share(overhead), parts: [] })
-  return { groups: groups.filter(g => g.ms > 0).sort((a, b) => b.ms - a.ms), output }
+  return { groups: groups.filter(g => g.ms > 0).sort((a, b) => b.ms - a.ms), output, agents: [], agentId: only?.id }
 }
 
 /** La misma parte de varios agentes, una sola: tiempo, llamadas y tiempo de pared sumados, y la más lenta. */

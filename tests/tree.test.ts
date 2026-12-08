@@ -18,7 +18,7 @@ test('el árbol cuelga cada subagente de quien lo lanzó, con sus categorías', 
   addPhase(main, 'thinking', 240_000, 10)
   add(main.tools, 'bash:gate:check.sh --fast', 80_000, 4)
   add(main.tools, 'Agent', 300_000, 1) // nunca sale como categoría
-  add(main.tools, 'Read', 500, 3) // < 2 %: va a «más»
+  add(main.tools, 'Read', 500, 3) // < 1 %: se ve igual, en su línea
 
   const builder = loopOf(s, 'a1', 0)
   Object.assign(builder, { type: 'general-purpose', description: 'Build feature X', isWorktree: true, status: 'done', lifeMs: 320_000 })
@@ -38,7 +38,7 @@ test('el árbol cuelga cada subagente de quien lo lanzó, con sus categorías', 
     '● 🤖 main',
     '│   🧠 Thinking',
     '│   🚦 Quality gate (check.sh --fast ×4)',
-    '│   · More (1)',
+    '│   📖 Read/search (Read ×3)',
     '│',
     '└─▶ ● 🤖 Build feature X',
     '    │   🧠 Thinking',
@@ -76,7 +76,7 @@ test('los % de main son sobre su tiempo trabajando, no sobre el reloj', async ()
   expect(lines.filter(l => l.kind === 'cat').map(l => Math.round(l.share * 100))).toEqual([60, 30, 10])
 })
 
-test('las líneas de un agente suman su tiempo: lo pequeño va a «more» y el resto a overhead', async () => {
+test('las líneas de un agente suman su tiempo: cada categoría en su línea y el resto a overhead', async () => {
   const s = newStats(0)
   const main = loopOf(s, undefined)
   main.lifeMs = 100_000
@@ -88,21 +88,21 @@ test('las líneas de un agente suman su tiempo: lo pequeño va a «more» y el r
   expect(cats.map(l => [l.label, top(l), l.ms])).toEqual([
     ['🧠 Thinking', '', 90_000], // espera + razonamiento + escritura: una sola línea
     ['📖 Read/search', 'Read ×2', 600],
-    ['· More (1)', '', 400],
+    ['🌿 Git', 'git status ×1', 400],
     ['🔩 Overhead', '', 9_000],
   ])
   expect(cats.reduce((a, l) => a + l.ms, 0)).toBe(100_000)
 })
 
-test('se ve todo lo que sale al 1 % o más; lo que redondea a 0 % va a «more»', async () => {
+test('se ve todo, también lo que redondea a 0 %: sin «More»', async () => {
   const s = newStats(0)
   const main = loopOf(s, undefined)
   main.lifeMs = 100_000
   addPhase(main, 'thinking', 98_000, 5)
   add(main.tools, 'Read', 1_000, 3) // 1 %: se ve aunque sea poco
-  add(main.tools, 'bash:git:git status', 400, 1) // 0,4 % → 0 %: a «more»
+  add(main.tools, 'bash:git:git status', 400, 1) // 0,4 % → 0 %: también en su línea
   const labels = flatten(buildTree(s, 100_000)).filter(l => l.kind === 'cat').map(l => l.label)
-  expect(labels).toEqual(['🧠 Thinking', '📖 Read/search', '· More (1)', '🔩 Overhead'])
+  expect(labels).toEqual(['🧠 Thinking', '📖 Read/search', '🌿 Git', '🔩 Overhead'])
 })
 
 test('ningún icono lleva selector de variante (U+FE0F): su ancho cambia según el terminal y descuadra', async () => {
