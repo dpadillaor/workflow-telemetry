@@ -5,7 +5,7 @@ import type { Group, GroupsView, Part, Status, TreeLine, TreeNode } from '../../
 import { categoryDef, parseToolKey } from './categories'
 import type { CategoryId } from './categories'
 import { modelTag, nameOf } from './names'
-import { MAIN, lifeOf, phasesAt, toolsAt } from './stats'
+import { MAIN, generationAt, lifeOf, phasesAt, toolsAt } from './stats'
 import type { Bucket, LoopStats, Phase, Stats } from './stats'
 
 /** Lo que en pantalla redondea a 0 % (menos de esto del agente) va a «More». */
@@ -24,6 +24,7 @@ const PHASE_LABEL: Record<Phase, string> = {
   thinking: 'Reasoning',
   writing: 'Text',
   toolArgs: 'Tool args',
+  // Solo lo que no llegó a ejecutarse (denegado, cancelado) o un Bash a medias: lo demás va a su herramienta.
   fileWrite: 'Generating content',
   pythonWrite: 'Generating script',
 }
@@ -50,14 +51,41 @@ export function categories(l: LoopStats, now: number): Cat[] {
     c.leaves.push(leaf)
     cats.set(id, c)
   }
-  const phases = phasesAt(l, now)
+  const { phases, tools } = withGeneration(l, now)
   for (const p of Object.keys(PHASE_CATEGORY) as Phase[]) put(PHASE_CATEGORY[p], { name: PHASE_LABEL[p], b: phases[p], listed: false })
-  for (const [key, b] of toolsAt(l, now)) {
+  for (const [key, b] of tools) {
     const { category, leaf } = parseToolKey(key)
     // Sin categoría: su tiempo es de un subagente, que ya lo cuenta.
     if (category) put(category, { name: leaf, b, listed: true })
   }
   return [...cats.values()].sort((a, b) => b.ms - a.ms)
+}
+
+/** Si la línea de esta herramienta se lleva la generación de sus argumentos: solo si suma en la misma categoría que `fileWrite`. */
+export function takesGeneration(key: string): boolean {
+  return parseToolKey(key).category === PHASE_CATEGORY.fileWrite
+}
+
+/**
+ * Fases y herramientas a la hora `now`, con la generación que ya se sabe de qué llamada es en la línea
+ * de su herramienta y no en «Generating content». Solo dentro de la misma categoría (📝 Writing): los
+ * totales por categoría y del agente no cambian. Copias: los contadores no se tocan.
+ */
+function withGeneration(l: LoopStats, now: number): { phases: Record<Phase, Bucket>; tools: ReadonlyMap<string, Bucket> } {
+  const phases = phasesAt(l, now)
+  const tools = toolsAt(l, now)
+  const moved = generationAt(l, now).filter(g => takesGeneration(g.key))
+  if (moved.length === 0) return { phases, tools }
+  const outTools = new Map([...tools].map(([k, b]) => [k, { ...b }]))
+  const write = { ...phases.fileWrite }
+  for (const g of moved) {
+    const ms = Math.min(g.ms, write.ms)
+    write.ms -= ms
+    const b = outTools.get(g.key)
+    if (b) b.ms += ms
+    else outTools.set(g.key, { ms, calls: 0 })
+  }
+  return { phases: { ...phases, fileWrite: write }, tools: outTools }
 }
 
 /**

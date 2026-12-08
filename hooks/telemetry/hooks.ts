@@ -16,11 +16,13 @@ import { classifyBash } from './classify'
 import { labelOf, promptHead } from './names'
 import { endPermissionAsk, registerPermissionPause } from './permission-pause'
 import { PhaseTracker } from './phases'
+import type { GeneratedCall } from './phases'
 import { changed, publish } from './state'
 import type { Telemetry } from './state'
-import { MAIN, addPhase, closeOpenPhase, addUsage, askFor, countRequest, isLive, loopOf, newStats, noteCall, queueFor, queuedAt, toolEnd, toolStart, waitFor } from './stats'
+import { MAIN, addPhase, closeOpenPhase, addUsage, askFor, countRequest, dropGenerations, isLive, loopOf, newStats, noteCall, noteGeneration, queueFor, queuedAt, takeGeneration, toolEnd, toolStart, waitFor } from './stats'
 import type { LoopStats, LoopStatus } from './stats'
 import { sessionTitle } from './title'
+import { takesGeneration } from './tree'
 import { buildCalls, buildGroups, buildSlowest, buildView } from './view'
 
 export { createTelemetry } from './state'
@@ -41,6 +43,11 @@ const ADOPT_TICKS = 3
 const TITLE_TRIES = 3
 /** Tras /rename el título se vuelve a leer pasado este tiempo, por si aún no estaba guardado. */
 const RENAME_RELOAD_MS = 3000
+
+/** La clave de la herramienta de una llamada generada: la misma que tendrá al ejecutarse (tool.run). */
+function generatedKey(call: GeneratedCall, rules: CategoryRules | undefined): string {
+  return call.name === 'Bash' ? toolKey('Bash', classifyBash(call.command ?? '', rules)) : toolKey(call.name)
+}
 
 /** El nombre de un agente para avisos (el dueño de un lock). */
 export function ownerLabel(t: Telemetry, agentId: string | undefined): string {
@@ -252,7 +259,10 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
       t.titleTries++
       loadTitle($, t).catch(() => undefined)
     }
-    if (l) closeOpenPhase(l, performance.now())
+    if (l) {
+      closeOpenPhase(l, performance.now())
+      dropGenerations(l)
+    }
     if (l?.turnStartedAt !== undefined) {
       l.lifeMs += performance.now() - l.turnStartedAt
       l.turnStartedAt = undefined
@@ -284,6 +294,8 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     // Si el modelo vuelve a pedir, ningún diálogo de permiso de este agente sigue abierto (se denegó).
     if (endPermissionAsk(t, e.agentId, performance.now())) changed($, t, true)
     const loop = loopOf(t.stats, e.agentId)
+    // Las llamadas del paso anterior ya se ejecutaron: las que no (denegadas) dejan su generación en su fase.
+    dropGenerations(loop)
     loop.model = e.model
     loop.effort = typeof e.effort === 'string' ? e.effort : undefined
     // Las reglas del proyecto (en caché): los argumentos de un Bash van a 📝 solo si al ejecutarse será writing.
@@ -296,8 +308,11 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     const tracker = new PhaseTracker(
       performance.now(),
       // Si turn.complete ya cerró la fase (paso abandonado), no se vuelve a sumar.
-      (phase, ms, calls) => {
-        if (!loop.openPhase?.closed) addPhase(loop, phase, ms, calls)
+      (phase, ms, calls, call) => {
+        if (loop.openPhase?.closed) return
+        addPhase(loop, phase, ms, calls)
+        // Generar un Edit/Write o un Bash que escribe: se apunta su llamada para sumarlo a su línea al ejecutarse.
+        if (call) noteGeneration(loop, call.id, generatedKey(call, rules), ms)
       },
       open => (loop.openPhase = open),
       () => rules,
@@ -368,6 +383,8 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     // Las herramientas de un mismo lote corren a la vez: se reparten el tiempo de pared, no lo suman.
     const bash = e.tool === 'Bash' ? classifyBash(e.command, categoryRules((await projectConfig(engineFiles($), project)).categories)) : undefined
     const key = toolKey(e.tool, bash)
+    // Lo que tardó el modelo en generar sus argumentos (un Edit, un Bash que escribe) pasa a su línea.
+    const generatedMs = isWait || isAsk ? 0 : takeGeneration(loop, e.tool_use_id, key, takesGeneration(key))
     const flight = isWait || isAsk ? undefined : toolStart(loop, key, start)
     const startedAt = Date.now()
     // La espera en la cola del semáforo (va por dentro) no es de la llamada: se resta de su duración.
@@ -380,7 +397,8 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
       else if (isAsk) askFor(loop, end, false)
       else if (flight !== undefined) {
         toolEnd(loop, flight, end)
-        const ms = Math.max(0, end - start - (queuedAt(loop, end) - queuedBefore))
+        // Generarla más ejecutarla, sin la cola del semáforo: así avg, max, Calls y Slowest la ven entera.
+        const ms = generatedMs + Math.max(0, end - start - (queuedAt(loop, end) - queuedBefore))
         // Para Groups, la suma y la más lenta de su clave; para Calls y Slowest, un push y como mucho una inserción en 20.
         noteCall(loop.tools, key, ms)
         recordCall(t.stats.calls, { agentId: loop.id, at: startedAt, ms, label: callLabel(e.tool, e as Record<string, unknown>, rootOf(t)), category: bash?.category ?? categoryOfTool(e.tool) })

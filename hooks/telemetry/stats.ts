@@ -14,9 +14,15 @@ export type Bucket = { ms: number; calls: number; maxMs?: number; wallMs?: numbe
 /** `pythonWrite`: Claude generando un comando que ejecuta Python (un script que hace de editor). */
 export type Phase = 'waiting' | 'thinking' | 'writing' | 'toolArgs' | 'fileWrite' | 'pythonWrite'
 export type LoopStatus = 'running' | 'done' | 'failed'
-/** La fase del modelo en curso (aún sin sumar) y desde cuándo. */
-/** `closed`: el turno acabó sin que el paso cerrara su fase; ya se sumó y no debe crecer ni sumarse otra vez. */
-export type OpenPhase = { phase: Phase; since: number; closed?: boolean }
+/**
+ * La fase del modelo en curso (aún sin sumar) y desde cuándo. `closed`: el turno acabó sin que el
+ * paso cerrara su fase; ya se sumó y no debe crecer ni sumarse otra vez. `tool`: en `fileWrite`, la
+ * herramienta (Edit, Write…) cuyo contenido se está generando, si ya se sabe.
+ */
+export type OpenPhase = { phase: Phase; since: number; closed?: boolean; tool?: string }
+
+/** La generación de una llamada que aún no se ejecutó: la clave de su herramienta y lo que tardó. */
+export type Generated = { key: string; ms: number }
 
 export type LoopStats = {
   id: string
@@ -60,6 +66,12 @@ export type LoopStats = {
   openPhase?: OpenPhase
   /** Clave: `toolKey` de categories.ts (nombre de herramienta, o `bash:<categoría>:<sub>`). */
   tools: Map<string, Bucket>
+  /**
+   * Generaciones (`fileWrite`) de llamadas que aún no se ejecutaron, por tool_use_id. Su tiempo está
+   * en `phases.fileWrite`; al ejecutarse pasa a su herramienta (takeGeneration). Las que no llegan a
+   * ejecutarse (denegadas, canceladas) se olvidan en el paso siguiente y su tiempo se queda en la fase.
+   */
+  generated: Map<string, Generated>
   /** Contexto actual: la entrada de su última petición (sin caché + escrita + leída de la caché). */
   contextTokens?: number
   /** Salida total: la suma de lo que generaron sus peticiones. Ausente sin datos. */
@@ -111,7 +123,7 @@ export function loopOf(s: Stats, agentId: string | undefined, now = 0): LoopStat
   if (!l) {
     l = {
       id, status: 'running', lifeMs: 0, waiting: 0, asking: 0, queuing: 0, pausedMs: 0,
-      inFlight: new Map(), flightSeq: 0, flightAt: now, phases: emptyPhases(), tools: new Map(),
+      inFlight: new Map(), flightSeq: 0, flightAt: now, phases: emptyPhases(), tools: new Map(), generated: new Map(),
       requests: 0, reasoned: 0, queuedMs: 0,
     }
     s.loops.set(id, l)
@@ -294,4 +306,44 @@ export function toolEnd(l: LoopStats, id: number, now: number): void {
   if (key === undefined) return
   l.inFlight.delete(id)
   add(l.tools, key, 0, 1)
+}
+
+/** Se generaron los argumentos de la llamada `id` (de la herramienta `key`): se apunta hasta que se ejecute. */
+export function noteGeneration(l: LoopStats, id: string, key: string, ms: number): void {
+  if (ms > 0) l.generated.set(id, { key, ms })
+}
+
+/**
+ * La llamada `id` se ejecuta con la clave `key`: su generación pasa de `phases.fileWrite` a la línea de
+ * su herramienta (mismo total del agente). Devuelve lo que tardó en generarse (0 si no se apuntó).
+ * `isSameCategory`: si la herramienta suma en la misma categoría que la fase; si no, nada se mueve,
+ * así los totales por categoría no cambian.
+ */
+export function takeGeneration(l: LoopStats, id: string | undefined, key: string, isSameCategory: boolean): number {
+  const g = id === undefined ? undefined : l.generated.get(id)
+  if (!g || id === undefined) return 0
+  l.generated.delete(id)
+  if (!isSameCategory) return 0
+  const phase = l.phases.fileWrite
+  const ms = Math.min(g.ms, phase.ms)
+  phase.ms -= ms
+  phase.calls = Math.max(0, phase.calls - 1)
+  add(l.tools, key, ms, 0)
+  return ms
+}
+
+/** Empieza otro paso o acaba el turno: las generaciones que no se ejecutaron se quedan en su fase. */
+export function dropGenerations(l: LoopStats): void {
+  l.generated.clear()
+}
+
+/**
+ * Lo generado a la hora `now` que ya se sabe de qué herramienta es: lo apuntado sin ejecutar y la
+ * generación abierta de un Edit/Write. Para que el panel lo enseñe ya en la línea de su herramienta.
+ */
+export function generationAt(l: LoopStats, now: number): Generated[] {
+  const out = [...l.generated.values()]
+  const open = l.openPhase
+  if (open && !open.closed && open.phase === 'fileWrite' && open.tool && now > open.since) out.push({ key: open.tool, ms: now - open.since })
+  return out
 }

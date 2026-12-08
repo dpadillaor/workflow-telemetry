@@ -7,11 +7,17 @@ import { FILE_WRITERS, classifyBash, isPythonCommand } from './classify'
 import type { CategoryRules } from './categories'
 import type { OpenPhase, Phase } from './stats'
 
-/** Lo que el tracker mira de cada trozo del stream (los demás campos no le importan). */
-export type PhaseChunk = { kind: string; name?: string; json?: string }
+/** Lo que el tracker mira de cada trozo del stream (los demás campos no le importan). `id`: el tool_use_id. */
+export type PhaseChunk = { kind: string; name?: string; json?: string; id?: string }
 
-/** Una fase cerrada: cuánto duró y si cuenta como una llamada (la espera inicial no). */
-export type PhaseSink = (phase: Phase, ms: number, calls: number) => void
+/** La llamada cuyos argumentos se generaron: su tool_use_id, la herramienta y, en un Bash, el comando entero. */
+export type GeneratedCall = { id: string; name: string; command?: string }
+
+/**
+ * Una fase cerrada: cuánto duró y si cuenta como una llamada (la espera inicial no). En `fileWrite`,
+ * `call` dice de qué llamada era, para sumarla a la línea de su herramienta cuando se ejecute.
+ */
+export type PhaseSink = (phase: Phase, ms: number, calls: number, call?: GeneratedCall) => void
 
 /** La fase en curso cambió (undefined: ya no hay ninguna abierta). */
 export type OpenSink = (open: OpenPhase | undefined) => void
@@ -72,6 +78,8 @@ export class PhaseTracker {
   private since: number
   /** Argumentos del bloque Bash en curso: si ejecuta Python, generarlos es escribir un script. */
   private bashJson: string | undefined
+  /** El bloque de herramienta en curso (su tool_use_id y nombre), si el trozo trajo id. */
+  private call: { id: string; name: string } | undefined
 
   constructor(
     now: number,
@@ -93,8 +101,9 @@ export class PhaseTracker {
     else if (k === 'text') this.switchTo('writing', now)
     else if (k === 'tool') {
       // Cada herramienta es un bloque nuevo: se cierra el anterior aunque sea de la misma fase.
-      this.close(WRITE_TOOLS.has(chunk.name ?? '') ? 'fileWrite' : 'toolArgs', now)
-      this.bashJson = chunk.name === 'Bash' ? '' : undefined
+      const name = chunk.name ?? ''
+      this.close(WRITE_TOOLS.has(name) ? 'fileWrite' : 'toolArgs', now, true, chunk.id ? { id: chunk.id, name } : undefined)
+      this.bashJson = name === 'Bash' ? '' : undefined
     } else if (k === 'input') {
       if (this.bashJson !== undefined) this.bashJson += chunk.json ?? ''
       if (this.phase !== 'fileWrite') this.switchTo('toolArgs', now)
@@ -131,11 +140,25 @@ export class PhaseTracker {
     if (p !== this.phase) this.close(p, now)
   }
 
-  /** Cierra la fase en curso y abre `next` (sin avisar de ella si `isReopened` es false: el stream acabó). */
-  private close(next: Phase, now: number, isReopened = true): void {
-    this.sink(this.closingPhase(), now - this.since, this.phase === 'waiting' ? 0 : 1)
+  /**
+   * Cierra la fase en curso y abre `next` (sin avisar de ella si `isReopened` es false: el stream
+   * acabó). `call`: el bloque de herramienta que empieza. Abierta, la generación de un Edit/Write
+   * ya dice su herramienta (`tool`); la de un Bash no, que su línea depende del comando entero.
+   */
+  private close(next: Phase, now: number, isReopened = true, call?: { id: string; name: string }): void {
+    const phase = this.closingPhase()
+    this.sink(phase, now - this.since, this.phase === 'waiting' ? 0 : 1, phase === 'fileWrite' ? this.generated() : undefined)
     this.phase = next
     this.since = now
-    if (isReopened) this.onOpen?.({ phase: next, since: now })
+    this.call = call
+    if (isReopened) this.onOpen?.({ phase: next, since: now, tool: next === 'fileWrite' ? call?.name : undefined })
+  }
+
+  /** La llamada del bloque que se cierra, con el comando si es un Bash (ya entero al cerrar). */
+  private generated(): GeneratedCall | undefined {
+    if (!this.call) return undefined
+    if (this.call.name !== 'Bash') return { ...this.call }
+    const command = this.bashJson === undefined ? undefined : commandOf(this.bashJson)
+    return command === undefined ? undefined : { ...this.call, command }
   }
 }
