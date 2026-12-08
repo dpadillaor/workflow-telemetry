@@ -143,3 +143,15 @@ test('varios cambios con prisa seguidos se dibujan una sola vez, 150 ms después
   // Y el panel, al dibujar, ya está al día: sigue esperando el permiso de Edit.
   expect((await texts($)).some(x => /Waiting for you \d/.test(x))).toBe(true)
 })
+
+test('al arrancar se borra la línea de estado que dejara una versión anterior', async ($, on) => {
+  const n = counted(on)
+  const statuses: (string | undefined)[] = []
+  on('ui.status', (_, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  expect(statuses).toEqual([undefined])
+
+})

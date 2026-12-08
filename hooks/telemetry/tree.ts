@@ -5,7 +5,7 @@ import type { Status, TreeLine, TreeNode } from '../../types'
 import { categoryDef, parseToolKey } from './categories'
 import type { CategoryId } from './categories'
 import { kindOf, modelTag, nameOf } from './names'
-import { MAIN, lifeOf } from './stats'
+import { MAIN, lifeOf, phasesAt, toolsAt } from './stats'
 import type { Bucket, LoopStats, Phase, Stats } from './stats'
 
 /** Lo que en pantalla redondea a 0 % (menos de esto del agente) va a «More». */
@@ -30,7 +30,8 @@ const PHASE_CATEGORY: Record<Phase, CategoryId> = {
   pythonWrite: 'python',
 }
 
-function categories(l: LoopStats): Cat[] {
+/** Las categorías del agente a la hora `now`: lo apuntado más lo que va en curso (la fase abierta, las herramientas en vuelo). */
+function categories(l: LoopStats, now: number): Cat[] {
   const cats = new Map<CategoryId, Cat>()
   const put = (id: CategoryId, leaf: Leaf) => {
     if (leaf.b.ms <= 0) return
@@ -39,8 +40,9 @@ function categories(l: LoopStats): Cat[] {
     c.leaves.push(leaf)
     cats.set(id, c)
   }
-  for (const p of Object.keys(PHASE_CATEGORY) as Phase[]) put(PHASE_CATEGORY[p], { name: p, b: l.phases[p], listed: false })
-  for (const [key, b] of l.tools) {
+  const phases = phasesAt(l, now)
+  for (const p of Object.keys(PHASE_CATEGORY) as Phase[]) put(PHASE_CATEGORY[p], { name: p, b: phases[p], listed: false })
+  for (const [key, b] of toolsAt(l, now)) {
     const { category, leaf } = parseToolKey(key)
     // Sin categoría: su tiempo es de un subagente, que ya lo cuenta.
     if (category) put(category, { name: leaf, b, listed: true })
@@ -89,7 +91,7 @@ function childrenIndex(s: Stats): Children {
 function agentNode(s: Stats, l: LoopStats, now: number, byParent: Children): TreeNode {
   const ms = lifeOf(l, now)
   const kids = byParent.get(l.id) ?? []
-  const cats = categories(l)
+  const cats = categories(l, now)
   const shown = cats.filter(c => c.ms > 0 && c.ms >= ms * MIN_SHARE)
   const hidden = cats.filter(c => !shown.includes(c))
   const children: TreeNode[] = shown.map(c => ({ kind: 'cat', label: categoryDef(c.id).label, detail: topOf(c), ms: c.ms, children: [] }))
@@ -106,7 +108,8 @@ function agentNode(s: Stats, l: LoopStats, now: number, byParent: Children): Tre
     .sort((a, b) => isActive(a) === isActive(b) ? b.ms - a.ms : isActive(a) ? -1 : 1)
   const askingMs = l.askStartedAt !== undefined ? now - l.askStartedAt : undefined
   const queuedMs = l.queueStartedAt !== undefined ? now - l.queueStartedAt : undefined
-  return { kind: 'agent', id: l.id, label: nameOf(l, s.title), detail: kindOf(l), ms, status: statusOf(l), model: modelTag(l), askingMs, queuedMs, children: [...children, ...subs] }
+  const tokens = l.contextTokens !== undefined || l.outputTokens !== undefined ? { context: l.contextTokens, output: l.outputTokens } : undefined
+  return { kind: 'agent', id: l.id, label: nameOf(l, s.title), detail: kindOf(l), ms, status: statusOf(l), model: modelTag(l), askingMs, queuedMs, tokens, children: [...children, ...subs] }
 }
 
 export function buildTree(s: Stats, now: number): TreeNode {
@@ -126,12 +129,13 @@ function lineOf(node: TreeNode, branch: string, parentMs: number, depth: number)
     model: node.model,
     askingMs: node.askingMs,
     queuedMs: node.queuedMs,
+    tokens: node.tokens,
     depth,
   }
 }
 
 /**
- * Aplana un agente: su línea, sus categorías sangradas sin rama propia y,
+ * Aplana un agente: su línea, sus categorías sangradas sin rama propia, sus tokens (si los hay) y,
  * tras un hueco, sus subagentes colgando con `├─▶` / `└─▶`.
  * `inner` es el sangrado de todo lo que está dentro de este agente.
  */
@@ -141,6 +145,7 @@ export function flatten(node: TreeNode, branch = '', inner = '', depth = 0, pare
   const rail = subs.length > 0 ? '│   ' : '    '
   const out = [lineOf(node, branch, parentMs, depth)]
   for (const c of cats) out.push(lineOf(c, inner + rail, node.ms, depth))
+  if (node.tokens) out.push({ ...lineOf(node, inner + rail, node.ms, depth), kind: 'tokens', id: undefined, label: '', detail: '', ms: 0, share: 0, status: undefined })
   subs.forEach((sub, i) => {
     const isLast = i === subs.length - 1
     out.push({ ...GAP, branch: `${inner}│` })

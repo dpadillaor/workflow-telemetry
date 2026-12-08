@@ -2,7 +2,7 @@
 // engine (turnos, pasos del modelo, herramientas, subagentes) con las estadísticas y pide
 // al panel que se redibuje. Los diálogos de permiso van en permission-pause.ts.
 
-import type { EngineInterface, On } from 'claude-code'
+import type { AgentInfo, EngineInterface, On } from 'claude-code'
 
 import { SUBAGENT_TOOLS } from '../tools'
 import { PANE_ID, PANE_TITLE, renderPane, resetCollapsed } from '../ui/pane'
@@ -13,8 +13,8 @@ import { endPermissionAsk, registerPermissionPause } from './permission-pause'
 import { PhaseTracker } from './phases'
 import { changed, publish } from './state'
 import type { Telemetry } from './state'
-import { MAIN, addPhase, askFor, isLive, loopOf, newStats, queueFor, toolEnd, toolStart, waitFor } from './stats'
-import type { LoopStatus } from './stats'
+import { MAIN, addPhase, closeOpenPhase, addUsage, askFor, isLive, loopOf, newStats, queueFor, toolEnd, toolStart, waitFor } from './stats'
+import type { LoopStats, LoopStatus } from './stats'
 import { sessionTitle } from './title'
 import { buildView } from './view'
 
@@ -72,6 +72,8 @@ async function syncAgents($: EngineInterface, t: Telemetry): Promise<void> {
       l.turnStartedAt = now
       isChanged = true
     }
+    // Tokens de uno sin datos propios (adoptado tras una recarga): los que el engine lleva de él.
+    if (l.outputTokens === undefined && seedTokens(l, a)) isChanged = true
     const before = [l.isWorktree, l.parentId, l.status, l.type, l.name, l.description]
     // Worktree: solo por su carpeta de trabajo; el engine da la suya propia (un worktree) o la de la sesión.
     if (sessionCwd && a.cwd && a.cwd !== sessionCwd) l.isWorktree = true
@@ -84,6 +86,18 @@ async function syncAgents($: EngineInterface, t: Telemetry): Promise<void> {
     if (before.some((v, i) => v !== after[i])) isChanged = true
   }
   if (isChanged) t.dirty = true
+}
+
+/**
+ * La salida total sale de la suma de su `usage`; el contexto, de `tokenCount` (entrada de su
+ * última petición más toda su salida) menos esa salida. True si había algo.
+ */
+function seedTokens(l: LoopStats, a: AgentInfo): boolean {
+  const output = (a.usage ?? []).reduce((n, u) => n + u.output_tokens, 0)
+  if (!a.usage?.length && !a.tokenCount) return false
+  l.outputTokens = output
+  if (a.tokenCount > output) l.contextTokens = a.tokenCount - output
+  return true
 }
 
 /**
@@ -118,6 +132,12 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     t.startCwd ??= e.cwd
     t.ticks = 0
     t.redrawSoon = () => changed($, t, true)
+    // Una versión anterior del mod ponía una línea de estado; esta no la usa: se borra la que quedara.
+    try {
+      $.ui.status(undefined)
+    } catch {
+      // Sin línea que borrar.
+    }
     await $.command.register({ name: COMMAND, description: 'Open the timings pane: where each agent and subagent spends its time' })
     try {
       $.clock.every(TICK_MS, () => {
@@ -196,6 +216,7 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
       t.titleTries++
       loadTitle($, t).catch(() => undefined)
     }
+    if (l) closeOpenPhase(l, performance.now())
     if (l?.turnStartedAt !== undefined) {
       l.lifeMs += performance.now() - l.turnStartedAt
       l.turnStartedAt = undefined
@@ -230,11 +251,27 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     loop.model = e.model
     loop.effort = typeof e.effort === 'string' ? e.effort : undefined
     const stream = next(e)
-    const tracker = new PhaseTracker(performance.now(), (phase, ms, calls) => addPhase(loop, phase, ms, calls))
+    const tracker = new PhaseTracker(
+      performance.now(),
+      // Si turn.complete ya cerró la fase (paso abandonado), no se vuelve a sumar.
+      (phase, ms, calls) => {
+        if (!loop.openPhase?.closed) addPhase(loop, phase, ms, calls)
+      },
+      open => (loop.openPhase = open),
+    )
+    // Los tokens de la petición: del trozo `stop` (la respuesta acabó entera) o, si no llegó, del resultado.
+    let isCounted = false
     try {
       for (;;) {
         const r = await stream.next()
-        if (r.done) return r.value
+        if (r.done) {
+          if (!isCounted && r.value.usage) addUsage(loop, r.value.usage)
+          return r.value
+        }
+        if (r.value.kind === 'stop' && r.value.usage && !isCounted) {
+          addUsage(loop, r.value.usage)
+          isCounted = true
+        }
         tracker.onChunk(r.value, performance.now())
         yield r.value
       }
@@ -242,6 +279,19 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
       tracker.finish(performance.now())
       t.dirty = true
     }
+  })
+
+  // Una compactación deja el contexto del agente (main, o el subagente de `agentId`) en `tokensAfter`
+  // al momento, sin esperar a su siguiente petición. La petición del resumidor no suma a su salida
+  // (no es un paso del agente) y los tiempos no se tocan.
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    const l = t.stats.loops.get(e.agentId ?? MAIN)
+    if (l && r.skip === undefined && e.trigger !== 'precompute' && r.tokensAfter !== undefined) {
+      l.contextTokens = r.tokensAfter
+      changed($, t, true)
+    }
+    return r
   })
 
   registerPermissionPause(on, t)

@@ -6,6 +6,9 @@ export type Bucket = { ms: number; calls: number }
 /** `pythonWrite`: Claude generando un comando que ejecuta Python (un script que hace de editor). */
 export type Phase = 'waiting' | 'thinking' | 'writing' | 'toolArgs' | 'fileWrite' | 'pythonWrite'
 export type LoopStatus = 'running' | 'done' | 'failed'
+/** La fase del modelo en curso (aún sin sumar) y desde cuándo. */
+/** `closed`: el turno acabó sin que el paso cerrara su fase; ya se sumó y no debe crecer ni sumarse otra vez. */
+export type OpenPhase = { phase: Phase; since: number; closed?: boolean }
 
 export type LoopStats = {
   id: string
@@ -45,8 +48,22 @@ export type LoopStats = {
   /** Hasta cuándo está repartido el tiempo de las herramientas en marcha. */
   flightAt: number
   phases: Record<Phase, Bucket>
+  /** La fase del paso en marcha, que se suma al cerrarse; el árbol cuenta lo que lleva hasta ahora. */
+  openPhase?: OpenPhase
   /** Clave: `toolKey` de categories.ts (nombre de herramienta, o `bash:<categoría>:<sub>`). */
   tools: Map<string, Bucket>
+  /** Contexto actual: la entrada de su última petición (sin caché + escrita + leída de la caché). */
+  contextTokens?: number
+  /** Salida total: la suma de lo que generaron sus peticiones. Ausente sin datos. */
+  outputTokens?: number
+}
+
+/** Los tokens de una petición, tal como los da la API (ModelUsage). */
+export type RequestUsage = {
+  input_tokens: number
+  output_tokens: number
+  cache_creation_input_tokens: number
+  cache_read_input_tokens: number
 }
 
 export type Stats = {
@@ -92,6 +109,12 @@ export function add(b: Map<string, Bucket>, key: string, ms: number, calls = 1):
   b.set(key, cur)
 }
 
+/** Una petición del agente terminó: su entrada es ahora su contexto y su salida se suma. */
+export function addUsage(l: LoopStats, u: RequestUsage): void {
+  l.contextTokens = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens
+  l.outputTokens = (l.outputTokens ?? 0) + u.output_tokens
+}
+
 export function addPhase(l: LoopStats, phase: Phase, ms: number, calls = 0): void {
   l.phases[phase].ms += ms
   l.phases[phase].calls += calls
@@ -111,8 +134,21 @@ export function isPaused(l: LoopStats): boolean {
 
 /** Si algún reloj del panel avanza: un turno en marcha, o una pausa que muestra cuánto lleva. */
 export function isLive(s: Stats): boolean {
-  for (const l of s.loops.values()) if (l.turnStartedAt !== undefined || isPaused(l)) return true
+  for (const l of s.loops.values()) {
+    if (l.turnStartedAt !== undefined || isPaused(l) || (l.openPhase && !l.openPhase.closed) || l.inFlight.size > 0) return true
+  }
   return false
+}
+
+/**
+ * Al acabar el turno, una fase que sigue abierta (el engine abandonó el paso sin cerrarlo) se suma
+ * hasta `now` y se marca cerrada: deja de crecer, y si el paso la cierra después no se suma dos veces.
+ */
+export function closeOpenPhase(l: LoopStats, now: number): void {
+  const open = l.openPhase
+  if (!open || open.closed) return
+  addPhase(l, open.phase, Math.max(0, now - open.since), open.phase === 'waiting' ? 0 : 1)
+  open.closed = true
 }
 
 /**
@@ -178,6 +214,30 @@ function settleFlight(l: LoopStats, now: number): void {
   if (l.inFlight.size === 0 || isPaused(l)) return
   const share = dt / l.inFlight.size
   for (const key of l.inFlight.values()) add(l.tools, key, share, 0)
+}
+
+/**
+ * Las fases del agente contando la abierta hasta `now`, sin tocar sus contadores: lo que
+ * sumaría si se cerrara ahora.
+ */
+export function phasesAt(l: LoopStats, now: number): Record<Phase, Bucket> {
+  const open = l.openPhase
+  if (!open || open.closed || now <= open.since) return l.phases
+  const b = l.phases[open.phase]
+  return { ...l.phases, [open.phase]: { ms: b.ms + (now - open.since), calls: b.calls } }
+}
+
+/**
+ * Las herramientas del agente con el tramo en marcha ya repartido hasta `now` (dt/n entre las que
+ * están en vuelo, nada si está en pausa), sin tocar sus contadores: lo que daría `settleFlight`.
+ */
+export function toolsAt(l: LoopStats, now: number): ReadonlyMap<string, Bucket> {
+  const dt = now - l.flightAt
+  if (dt <= 0 || l.inFlight.size === 0 || isPaused(l)) return l.tools
+  const out = new Map([...l.tools].map(([k, b]) => [k, { ...b }]))
+  const share = dt / l.inFlight.size
+  for (const key of l.inFlight.values()) add(out, key, share, 0)
+  return out
 }
 
 /** Una herramienta empieza a ejecutarse; devuelve su ficha para `toolEnd`. */

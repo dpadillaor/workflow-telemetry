@@ -4,13 +4,19 @@
 
 import { WRITE_TOOLS } from '../tools'
 import { isPythonCommand } from './classify'
-import type { Phase } from './stats'
+import type { OpenPhase, Phase } from './stats'
 
 /** Lo que el tracker mira de cada trozo del stream (los demás campos no le importan). */
 export type PhaseChunk = { kind: string; name?: string; json?: string }
 
 /** Una fase cerrada: cuánto duró y si cuenta como una llamada (la espera inicial no). */
 export type PhaseSink = (phase: Phase, ms: number, calls: number) => void
+
+/** La fase en curso cambió (undefined: ya no hay ninguna abierta). */
+export type OpenSink = (open: OpenPhase | undefined) => void
+
+/** Hasta este tamaño se miran los argumentos de un Bash en curso: `python3 …` va al principio. */
+const PYTHON_PEEK_CHARS = 512
 
 /** Los argumentos (JSON) de un Bash ejecutan Python; si aún no parsean, se mira el texto. */
 export function isPythonArgs(json: string): boolean {
@@ -29,8 +35,9 @@ export class PhaseTracker {
   /** Argumentos del bloque Bash en curso: si ejecuta Python, generarlos es escribir un script. */
   private bashJson: string | undefined
 
-  constructor(now: number, private readonly sink: PhaseSink) {
+  constructor(now: number, private readonly sink: PhaseSink, private readonly onOpen?: OpenSink) {
     this.since = now
+    this.onOpen?.({ phase: this.phase, since: now })
   }
 
   /** Un trozo del stream a la hora `now`. */
@@ -47,22 +54,36 @@ export class PhaseTracker {
     } else if (k === 'input') {
       if (this.bashJson !== undefined) this.bashJson += chunk.json ?? ''
       if (this.phase !== 'fileWrite') this.switchTo('toolArgs', now)
+      this.peekPython()
     }
   }
 
   /** El stream acabó (o se cortó): se cierra la fase en curso. */
   finish(now: number): void {
-    this.close(this.phase, now)
+    this.close(this.phase, now, false)
+    this.onOpen?.(undefined)
+  }
+
+  /**
+   * Mientras se escribe un Bash, si ya se ve que ejecuta Python, la fase abierta cuenta como
+   * escribir un script (como al cerrarse). Solo mira el principio: no repasa scripts largos.
+   */
+  private peekPython(): void {
+    const json = this.bashJson
+    if (this.phase !== 'toolArgs' || json === undefined || json.length > PYTHON_PEEK_CHARS) return
+    if (isPythonArgs(json)) this.onOpen?.({ phase: 'pythonWrite', since: this.since })
   }
 
   private switchTo(p: Phase, now: number): void {
     if (p !== this.phase) this.close(p, now)
   }
 
-  private close(next: Phase, now: number): void {
+  /** Cierra la fase en curso y abre `next` (sin avisar de ella si `isReopened` es false: el stream acabó). */
+  private close(next: Phase, now: number, isReopened = true): void {
     const isPython = this.phase === 'toolArgs' && this.bashJson !== undefined && isPythonArgs(this.bashJson)
     this.sink(isPython ? 'pythonWrite' : this.phase, now - this.since, this.phase === 'waiting' ? 0 : 1)
     this.phase = next
     this.since = now
+    if (isReopened) this.onOpen?.({ phase: next, since: now })
   }
 }

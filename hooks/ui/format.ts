@@ -30,3 +30,12 @@ export function statusColor(status: TreeLine['status']): string {
   if (status === 'running') return 'success'
   return 'inactive'
 }
+
+/** Tokens compactos: 950, 12.3k, 161k, 1.2M (sin «.0»: 23k, 2M). */
+export function compactTokens(n: number): string {
+  const one = (x: number) => x.toFixed(1).replace(/\.0$/, '')
+  if (n < 1000) return String(Math.round(n))
+  if (n < 99_950) return `${one(n / 1000)}k`
+  if (n < 999_500) return `${Math.round(n / 1000)}k`
+  return `${one(n / 1_000_000)}M`
+}

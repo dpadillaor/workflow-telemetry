@@ -6,7 +6,7 @@ import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { TelemetryView, TreeLine } from '../../types'
 import { toggleMark, toggled, visibleLines } from './collapse'
-import { bar, clock, statusColor, statusIcon } from './format'
+import { bar, clock, compactTokens, statusColor, statusIcon } from './format'
 
 export const PANE_ID = 'timings'
 export const PANE_TITLE = 'Timings'
@@ -128,9 +128,32 @@ export async function renderPane($: EngineInterface, e: RenderInput, v: Telemetr
     )
   }
 
+  /**
+   * Los tokens de un agente, bajo sus categorías y sin etiqueta: `≡` su contexto actual en la
+   * columna del tiempo y `↓` su salida total donde van % y barra. En el color del modelo del agente,
+   * el mismo que su etiqueta de modelo: se lee como suyo y se distingue de las categorías grises.
+   */
+  const tokensRow = (l: TreeLine) => {
+    const color = l.model ? modelColor(l.model) : undefined
+    const num = (n: number | undefined) => (n === undefined ? '' : compactTokens(n).padStart(4))
+    return (
+      <Box flexDirection="row">
+        {branch(l)}
+        <Box flexGrow={1} />
+        <Box width={TIME_W} flexShrink={0} justifyContent="flex-end">
+          <Text color={color}>{l.tokens?.context === undefined ? '' : `≡ ${num(l.tokens.context)}`}</Text>
+        </Box>
+        <Box width={PCT_W + BAR_W} flexShrink={0} paddingLeft={PCT_W - 3}>
+          <Text color={color}>{l.tokens?.output === undefined ? '' : `↓ ${num(l.tokens.output)}`}</Text>
+        </Box>
+      </Box>
+    )
+  }
+
   const row = (l: TreeLine) => {
     if (l.kind === 'gap') return <Text dimColor>{l.branch}</Text>
     if (l.kind === 'agent') return agentRow(l)
+    if (l.kind === 'tokens') return tokensRow(l)
     // El icono va en su columna de ancho fijo: el texto empieza siempre en el mismo sitio.
     const [icon, name] = splitIcon(l.label)
     // Un agente no es una parte del tiempo de su padre (corre en paralelo o en

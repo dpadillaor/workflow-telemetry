@@ -17,14 +17,22 @@ export type TreeNode = {
   askingMs?: number
   /** Mientras espera en la cola del semáforo (status `queued`): cuánto lleva. No cuenta en su tiempo. */
   queuedMs?: number
+  /** En un agente con datos: su contexto actual y su salida total, en tokens. */
+  tokens?: Tokens
   children: TreeNode[]
 }
+
+/** Tokens de un agente: `context` el de su última petición, `output` la suma de todas. */
+export type Tokens = { context?: number; output?: number }
 
 /** Una línea del árbol ya aplanado, con sus ramas dibujadas. */
 export type TreeLine = {
   branch: string
-  /** `gap`: línea vacía que separa las categorías de los subagentes. */
-  kind: 'agent' | 'cat' | 'gap'
+  /**
+   * `gap`: línea vacía que separa las categorías de los subagentes.
+   * `tokens`: bajo las categorías de un agente, su contexto y su salida (en `tokens`).
+   */
+  kind: 'agent' | 'cat' | 'gap' | 'tokens'
   /** En un agente: su id. */
   id?: string
   label: string
@@ -36,6 +44,7 @@ export type TreeLine = {
   model?: string
   askingMs?: number
   queuedMs?: number
+  tokens?: Tokens
   /** Profundidad del agente: 0 main, 1 sus hijos… */
   depth: number
 }
