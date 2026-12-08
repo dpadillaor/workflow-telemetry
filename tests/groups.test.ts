@@ -63,7 +63,7 @@ function steps(on: On) {
   })
 }
 
-test('Groups sin sitio: «… N more» en la penúltima fila y la línea ↓ siempre al final', async ($, on) => {
+test('Groups sin sitio: todas las filas (el panel hace scroll), sin «… N more», y la línea ↓ al final', async ($, on) => {
   on('session.cwd', () => ({ value: ROOT }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -82,10 +82,11 @@ test('Groups sin sitio: «… N more» en la penúltima fila y la línea ↓ sie
   await ui.press({ key: 'tab:groups' })
   const seen = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   await ui.unmount()
-  const more = seen.filter(x => /^… \d+ more$/.test(x))
-  expect(more).toHaveLength(1)
+  expect(seen.filter(x => /^… \d+ more$/.test(x))).toHaveLength(0)
+  // Con 6 filas de alto no cabrían: aun así están las cuatro de Bash y la de Read.
+  for (const name of ['Git', 'Read/search', 'Tests']) expect(seen.some(x => x.includes(name))).toBe(true)
+  expect(seen.filter(x => x === 'ls' || x.startsWith('Read')).length).toBeGreaterThan(0)
   expect(seen.at(-1)).toBe('↓ 900')
-  expect(seen.indexOf(more[0]!)).toBe(seen.length - 2)
 })
 
 test('Calls sin sitio: «… N more» en la última fila', async ($, on) => {

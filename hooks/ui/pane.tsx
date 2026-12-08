@@ -83,7 +83,8 @@ export async function renderPane($: EngineInterface, e: RenderInput, src: PaneSo
   const body =
     view === 'calls' ? callList($, e, src, columns, rows)
     : view === 'slowest' ? slowestList($, e, src, columns, rows)
-    : view === 'groups' ? renderGroups($, e, src.groups(), columns, rows)
+    // Groups, entero: si no cabe, el panel hace scroll (Calls y Slowest sí recortan con «… N more»).
+    : view === 'groups' ? renderGroups($, e, src.groups(), columns)
     : renderTree($, e, src, { collapsed, expanded, columns })
   return (
     <Box flexDirection="column" paddingTop={1}>
