@@ -65,7 +65,7 @@ export function loopOf(s: Stats, agentId: string | undefined, now = 0): LoopStat
 /** Nombre legible: name, si no descripción, si no tipo + primeras palabras del prompt. */
 export function labelOf(l: LoopStats): string {
   if (l.id === MAIN) return 'main'
-  const type = l.type || 'agente'
+  const type = l.type || 'agent'
   const wt = l.isWorktree ? ' (wt)' : ''
   const what = l.name ?? l.description ?? l.promptHead ?? l.id.slice(0, 7)
   return `${type}${wt} · ${what}`

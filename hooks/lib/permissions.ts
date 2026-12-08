@@ -7,7 +7,8 @@ export type Rules = {
   worktreeDirs: readonly string[]
 }
 
-const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep'])
+// Glob y Grep quedan fuera: su patrón puede salir de la carpeta (`../**`).
+const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 /** Normaliza una ruta absoluta o relativa a `cwd`, resolviendo `.` y `..`. */
 export function normalize(path: string, cwd: string): string {
@@ -42,25 +43,25 @@ function rootsFor(path: string, root: string): string[] {
 export function fileToolAllowed(tool: string, input: unknown, cwd: string, rules: Rules): string | undefined {
   if (!FILE_TOOLS.has(tool) || typeof input !== 'object' || input === null) return undefined
   const rec = input as Record<string, unknown>
-  const raw = rec.file_path ?? rec.notebook_path ?? rec.path
+  const raw = rec.file_path ?? rec.notebook_path
   if (typeof raw !== 'string' || raw === '') return undefined
   const root = repoRootOf(cwd)
   const path = normalize(raw, cwd)
   for (const r of rootsFor(path, root)) {
     for (const d of rules.autoDirs) {
-      if (inside(path, normalize(d, r))) return `${tool} en ${d}/`
+      if (inside(path, normalize(d, r))) return `${tool} in ${d}/`
     }
   }
   return undefined
 }
 
-const UNSAFE = /[;&|`$<>\n(){}]/
+// Solo palabras sin nada que la shell expanda o recorte: sin comillas, `~`, comodines, `\`, `$`…
+const SAFE_WORD = /^[A-Za-z0-9._/=-]+$/
 
 /** `git worktree list` / `git worktree remove [--force|-f] <ruta>` dentro de las carpetas permitidas. */
 export function worktreeAllowed(command: string, cwd: string, rules: Rules): string | undefined {
-  const cmd = command.trim()
-  if (UNSAFE.test(cmd)) return undefined
-  const t = cmd.split(/\s+/)
+  const t = command.trim().split(/[ \t]+/)
+  if (!t.every(w => SAFE_WORD.test(w))) return undefined
   if (t[0] !== 'git') return undefined
   let i = 1
   let base = cwd
@@ -77,7 +78,7 @@ export function worktreeAllowed(command: string, cwd: string, rules: Rules): str
   const paths = args.filter(a => a !== '--force' && a !== '-f')
   const only = paths[0]
   if (paths.length !== 1 || only === undefined || only.startsWith('-')) return undefined
-  const target = normalize(only.replace(/^["']|["']$/g, ''), base)
+  const target = normalize(only, base)
   const root = repoRootOf(cwd)
   const ok = rules.worktreeDirs.some(d => {
     const dir = normalize(d, root)

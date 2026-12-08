@@ -49,10 +49,11 @@ export function statusLine(s: Stats, now: number): string {
   const loops = [...s.loops.values()]
   const subs = loops.filter(l => l.id !== MAIN)
   const thinking = loops.reduce((a, l) => a + l.phases.thinking.ms, 0)
-  const parts = [`⏱ ${short(now - s.startedAt)}`, `🧠 ${short(thinking)}`]
+  const main = s.loops.get(MAIN)
+  const parts = [`⏱ ${short(main ? lifeOf(main, now) : 0)}`, `🧠 ${short(thinking)}`]
   if (subs.length) {
     const live = subs.filter(l => l.status === 'running').length
-    parts.push(`🤖 ${short(subs.reduce((a, l) => a + lifeOf(l, now), 0))} (${subs.length}${live ? `, ${live} vivos` : ''})`)
+    parts.push(`🤖 ${short(subs.reduce((a, l) => a + lifeOf(l, now), 0))} (${subs.length}${live ? `, ${live} running` : ''})`)
   }
   const add = (label: string, cats: Category[]) => {
     const ms = catTotal(loops, cats)
@@ -63,6 +64,6 @@ export function statusLine(s: Stats, now: number): string {
   add('🗄️', ['db'])
   add('🌿', ['git', 'gh'])
   const waits = [...s.queued.values()].reduce((a, b) => a + b.calls, 0)
-  if (waits) parts.push(`🔒 ${waits} en cola`)
+  if (waits) parts.push(`🔒 ${waits} queued`)
   return parts.join(' | ')
 }

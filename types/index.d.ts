@@ -14,7 +14,8 @@ export type TreeNode = {
 /** Una línea del árbol ya aplanado, con sus ramas dibujadas. */
 export type TreeLine = {
   branch: string
-  kind: 'agent' | 'cat'
+  /** `gap`: línea vacía que separa las categorías de los subagentes. */
+  kind: 'agent' | 'cat' | 'gap'
   label: string
   detail: string
   ms: number
@@ -22,11 +23,14 @@ export type TreeLine = {
   share: number
   status?: 'running' | 'done' | 'failed'
   model?: string
+  /** Profundidad del agente: 0 main, 1 sus hijos… */
   depth: number
 }
 
 export type TelemetryView = {
   wallMs: number
+  /** Tiempo en que main estaba trabajando (sus turnos). */
+  activeMs: number
   lines: TreeLine[]
   approvals: number
   approvalDetail: string

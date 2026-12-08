@@ -4,21 +4,22 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { TelemetryView, TreeLine } from '../types'
-import { bar, clock, fit, short, statusIcon } from './lib/format'
+import { bar, clock, short, statusIcon } from './lib/format'
 import { EMPTY_VIEW } from './lib/view'
 
-export const PANE_ID = 'tiempos'
-export const PANE_TITLE = 'Tiempos'
+export const PANE_ID = 'timings'
+export const PANE_TITLE = 'Timings'
 
 // Cambia la etiqueta si cambia la forma de TelemetryView.
-const viewAtom = atom({ plugin: 'workflow-telemetry', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-3' })
+const viewAtom = atom({ plugin: 'workflow-telemetry', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-5' })
 
 export async function publishView($: EngineInterface, view: TelemetryView): Promise<void> {
   await update($, viewAtom, () => view)
 }
 
 const TIME_W = 8
-const BAR_W = 8
+const PCT_W = 6
+const BAR_W = 9
 
 const MODEL_COLOR: [RegExp, string][] = [
   [/^opus/, 'planMode'],
@@ -41,52 +42,66 @@ function agentColor(l: TreeLine): string | undefined {
 export async function renderPane($: EngineInterface, e: RenderInput) {
   const { Box, Text } = $.ui.resolve(e)
   const v: TelemetryView = await read($, viewAtom)
-  const cols = Math.max(36, (e.props as { bodyColumns?: number }).bodyColumns ?? 60)
-  const nameW = cols - TIME_W - BAR_W - 2
+
+  // Columnas de ancho fijo a la derecha: el motor alinea, sea cual sea el ancho de los emojis.
+  const cells = (time: string, pct: string, barText: string, o: { bold?: boolean; dim?: boolean; barColor?: string }) => [
+    <Box width={TIME_W} flexShrink={0} justifyContent="flex-end">
+      <Text bold={o.bold} dimColor={o.dim}>{time}</Text>
+    </Box>,
+    <Box width={PCT_W} flexShrink={0} justifyContent="flex-end">
+      <Text dimColor>{pct}</Text>
+    </Box>,
+    <Box width={BAR_W} flexShrink={0} justifyContent="flex-end">
+      <Text color={o.barColor} dimColor={o.dim}>{barText}</Text>
+    </Box>,
+  ]
 
   const row = (l: TreeLine) => {
+    if (l.kind === 'gap') return <Text dimColor>{l.branch}</Text>
     const isAgent = l.kind === 'agent'
     const isDone = isAgent && l.depth > 0 && l.status !== 'running'
-    const head = `${statusIcon(l)}${l.label}`
-    const model = l.model ? `  ${l.model}` : ''
-    const tail = l.detail ? `  ${l.detail}` : ''
-    const room = Math.max(8, nameW - [...l.branch].length)
-    // El modelo no se recorta: se recorta antes el nombre del agente.
-    const headRoom = Math.max(4, room - [...model].length - [...tail].length)
-    const headPart = [...head].length > headRoom ? fit(head, headRoom) : head
-    const tailPart = fit(tail, Math.max(0, room - [...headPart].length - [...model].length))
+    // La raíz no es parte de nada: sin porcentaje ni barra.
+    const isRoot = isAgent && l.depth === 0
+    const pct = isRoot ? '' : `${Math.round(l.share * 100)}%`
     return (
-      <Text wrap="truncate-end">
-        <Text dimColor>{l.branch}</Text>
-        <Text bold={isAgent} dimColor={isDone} color={isAgent ? agentColor(l) : undefined}>{headPart}</Text>
-        {model && <Text color={modelColor(l.model ?? '')} dimColor={isDone}>{model}</Text>}
-        <Text dimColor>{tailPart}</Text>
-        <Text bold={isAgent} dimColor={isDone}>{clock(l.ms).padStart(TIME_W)}</Text>
-        <Text> </Text>
-        <Text color={isAgent ? 'claude' : 'subtle'} dimColor={isDone}>{bar(l.share, BAR_W)}</Text>
-      </Text>
+      <Box flexDirection="row">
+        <Box flexGrow={1} flexShrink={1} overflow="hidden">
+          <Text wrap="truncate-end">
+            <Text dimColor>{l.branch}</Text>
+            {isAgent ? (
+              <Text bold dimColor={isDone} color={agentColor(l)}>{`${statusIcon(l)}🤖 ${l.label}`}</Text>
+            ) : (
+              <Text>{l.label}</Text>
+            )}
+            {!isAgent && l.detail ? <Text dimColor>{`  ${l.detail}`}</Text> : null}
+          </Text>
+        </Box>
+        {isAgent && l.model ? (
+          <Box flexShrink={0} paddingLeft={1}>
+            <Text color={modelColor(l.model)} dimColor={isDone}>{l.model}</Text>
+          </Box>
+        ) : null}
+        {cells(clock(l.ms), pct, isRoot ? '' : bar(l.share, BAR_W - 1), { bold: isAgent, dim: isDone || !isAgent, barColor: isAgent ? 'claude' : 'subtle' })}
+      </Box>
     )
   }
 
   return (
     <Box flexDirection="column">
-      <Text>
-        <Text bold>⏱ {short(v.wallMs)}</Text>
-        <Text dimColor>  de reloj · tiempo · % del padre</Text>
-      </Text>
+      <Box flexDirection="row">
+        <Box flexGrow={1}>
+          <Text>
+            <Text bold>⏱ {short(v.activeMs)} active</Text>
+            <Text dimColor> · {short(v.wallMs)} wall</Text>
+          </Text>
+        </Box>
+        {cells('time', '%', '', { dim: true })}
+      </Box>
       <Text> </Text>
-      {v.lines.length === 0 && <Text dimColor>Aún no hay tiempos.</Text>}
+      {v.lines.length === 0 && <Text dimColor>No timings yet.</Text>}
       {v.lines.map(row)}
       <Text> </Text>
-      <Text dimColor>{'─'.repeat(Math.min(cols, 48))}</Text>
-      <Text wrap="truncate-end">
-        <Text color="success">✔ {v.approvals}</Text> permisos auto-aprobados <Text dimColor>{v.approvalDetail}</Text>
-      </Text>
-      <Text wrap="truncate-end">
-        <Text color="warning">🔒 {v.queued}</Text> colisiones encoladas <Text dimColor>{v.queuedDetail}</Text>
-      </Text>
-      {v.lockTimeouts > 0 && <Text color="error">⚠ {v.lockTimeouts} esperas agotaron el timeout</Text>}
-      <Text dimColor>● corriendo  ✓ terminado  · /tiempos reset</Text>
+      <Text dimColor>● running  ✓ done  · /timings reset</Text>
     </Box>
   )
 }

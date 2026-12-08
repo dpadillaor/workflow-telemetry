@@ -21,7 +21,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   tests: '🧪 tests',
   db: '🗄️ db/schema',
   deps: '📦 deps/build',
-  other: '🔧 otros',
+  other: '🔧 other',
 }
 
 // Prioridad cuando un comando encadena varias cosas (`cd x && pnpm test`).
@@ -91,7 +91,7 @@ function classifyTokens(t: string[]): Classified | undefined {
   const [head = '', ...rest] = t
   const name = base(head)
   if (NOISE.has(name)) return undefined
-  if (name === 'check.sh') return { category: 'gate', sub: rest.includes('--fast') ? 'check.sh --fast' : 'check.sh (completo)' }
+  if (name === 'check.sh') return { category: 'gate', sub: rest.includes('--fast') ? 'check.sh --fast' : 'check.sh (full)' }
   if (name === 'git-cleanup.sh') return { category: 'git', sub: 'git-cleanup.sh' }
   if (name === 'test-fast.sh') return { category: 'tests', sub: 'test-fast.sh' }
   if (name === 'scratch-db.sh' || name === 'db-reset.sh') return { category: 'db', sub: name }
@@ -122,7 +122,7 @@ function classifyName(name: string, rest: string[], runner?: string): Classified
   if (TESTS.has(name) || name.startsWith('test:')) return { category: 'tests', sub: label }
   if (LINT.has(name) || name.startsWith('lint') || name.startsWith('typecheck')) return { category: 'lint', sub: label }
   if (BUILD.has(name) || name.startsWith('build')) return { category: 'deps', sub: label }
-  return { category: 'other', sub: label || '(vacío)' }
+  return { category: 'other', sub: label || '(empty)' }
 }
 
 /** Clasifica un comando completo: el segmento de mayor prioridad gana. */

@@ -4,14 +4,14 @@ import { classifyBash } from './lib/classify'
 import { statusLine } from './lib/format'
 import { acquire, lockGroupOf, lockPath, release } from './lib/locks'
 import type { Held } from './lib/locks'
-import { fileToolAllowed, repoRootOf, worktreeAllowed } from './lib/permissions'
+import { fileToolAllowed, normalize, repoRootOf, worktreeAllowed } from './lib/permissions'
 import type { Rules } from './lib/permissions'
 import { buildView } from './lib/view'
 import { PANE_ID, PANE_TITLE, publishView, renderPane } from './pane'
-import { add, addPhase, count, labelOf, loopOf, newStats, promptHead, toolKey } from './lib/stats'
+import { MAIN, add, addPhase, count, labelOf, loopOf, newStats, promptHead, toolKey } from './lib/stats'
 import type { LoopStats, LoopStatus, Phase, Stats } from './lib/stats'
 
-const COMMAND = 'tiempos'
+const COMMAND = 'timings'
 
 type Ctx = { stats: Stats; lastStatus: number; enabled: boolean }
 
@@ -38,6 +38,27 @@ async function syncAgents($: EngineInterface, ctx: Ctx): Promise<void> {
     l.name = l.name ?? a.name
     l.description = l.description ?? (a.description || undefined)
   }
+}
+
+/** Si el nombre está en su carpeta aunque no se pueda resolver (un enlace roto). */
+async function isListed($: EngineInterface, path: string): Promise<boolean> {
+  const cut = path.lastIndexOf('/')
+  const entries = await $.fs.list(path.slice(0, cut) || '/').catch(() => undefined)
+  return entries === undefined || entries.some(x => x.name === path.slice(cut + 1))
+}
+
+/**
+ * La ruta real (enlaces resueltos) del fichero, o de su carpeta si aún no
+ * existe. Un nombre que existe pero no resuelve (enlace roto) da undefined:
+ * no se sube al padre, porque escribir ahí seguiría el enlace.
+ */
+async function realPathOf($: EngineInterface, path: string): Promise<string | undefined> {
+  for (let p = path, i = 0; p && p !== '/' && i < 64; p = p.slice(0, p.lastIndexOf('/')) || '/', i++) {
+    const st = await $.fs.stat(p, { resolve: true }).catch(() => undefined)
+    if (st) return st.realPath === undefined || st.isLink && st.realPath === p ? undefined : st.realPath + path.slice(p.length)
+    if (await isListed($, p)) return undefined
+  }
+  return undefined
 }
 
 const list = (v: unknown, fallback: string) =>
@@ -68,7 +89,7 @@ export const register: Register = (on, options) => {
   }
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: COMMAND, description: 'Abre el panel de tiempos por agente y subagente (/tiempos reset: a cero)' })
+    await $.command.register({ name: COMMAND, description: 'Open the timings pane: per agent and subagent (/timings reset to zero it)' })
     try {
       $.clock.every(2000, () => {
         syncAgents($, ctx).catch(() => undefined)
@@ -88,30 +109,29 @@ export const register: Register = (on, options) => {
     if (/^\s*reset\s*$/i.test(e.args)) {
       reset()
       refresh($, ctx, true)
-      return { text: '⏱ Contadores de la sesión a cero.', isTextDisplayOnly: true }
+      return { text: '⏱ Session timings reset.', isTextDisplayOnly: true }
     }
     await syncAgents($, ctx).catch(() => undefined)
     refresh($, ctx, true)
     const opened = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
-    if (opened.isPlaced) return { text: '⏱ Panel de tiempos abierto (ctrl+x para cambiar de panel).', isTextDisplayOnly: true }
-    return { text: `⏱ El panel no se pudo colocar: ${opened.reason}`, isTextDisplayOnly: true }
+    if (opened.isPlaced) return { text: '⏱ Timings pane open (ctrl+x switches panes).', isTextDisplayOnly: true }
+    return { text: `⏱ The pane could not be placed: ${opened.reason}`, isTextDisplayOnly: true }
   })
 
   // Vida de cada subagente: suma de sus turnos.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId !== undefined) {
-      const l = loopOf(ctx.stats, e.agentId, performance.now())
-      l.turnStartedAt = performance.now()
-      l.status = 'running'
-    }
+    // Main también: su tiempo es el de sus turnos, no el reloj (fuera de un turno no hace nada).
+    const l = loopOf(ctx.stats, e.agentId, performance.now())
+    l.turnStartedAt = performance.now()
+    if (e.agentId !== undefined) l.status = 'running'
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {
-    const l = ctx.stats.loops.get(e.agentId ?? '')
+    const l = ctx.stats.loops.get(e.agentId ?? MAIN)
     if (l?.turnStartedAt !== undefined) {
       l.lifeMs += performance.now() - l.turnStartedAt
       l.turnStartedAt = undefined
-      l.status = e.reason === 'error' ? 'failed' : 'done'
+      if (e.agentId !== undefined) l.status = e.reason === 'error' ? 'failed' : 'done'
     }
     refresh($, ctx, true)
     return next(e)
@@ -182,13 +202,13 @@ export const register: Register = (on, options) => {
         staleMs: 20 * 60_000,
         pollMs: 500,
         signal: next.signal,
-        onQueued: holder => $.ui.toast(`🔒 ${group}: en cola detrás de «${holder}»`),
+        onQueued: holder => $.ui.toast(`🔒 ${group}: queued behind “${holder}”`),
       })
       held = res.held
       if (res.queued) add(ctx.stats.queued, group, res.waitedMs)
       if (!res.held) {
         ctx.stats.lockTimeouts++
-        $.ui.toast(`🔒 ${group}: 8 min esperando, se ejecuta sin lock`)
+        $.ui.toast(`🔒 ${group}: waited too long, running without the lock`)
       }
     }
     const start = performance.now()
@@ -207,9 +227,16 @@ export const register: Register = (on, options) => {
     if (!autoApprove || verdict.decision !== 'ask') return verdict
     const cwd = await $.session.cwd()
     const input = e.input as { command?: unknown }
-    const why =
-      fileToolAllowed(e.tool, e.input, cwd, rules) ??
-      (e.tool === 'Bash' && typeof input.command === 'string' ? worktreeAllowed(input.command, cwd, rules) : undefined)
+    let why = fileToolAllowed(e.tool, e.input, cwd, rules)
+    if (why) {
+      // Un enlace dentro de la carpeta que apunte fuera no se aprueba.
+      const raw = (e.input as { file_path?: string; notebook_path?: string })
+      const real = await realPathOf($, normalize(raw.file_path ?? raw.notebook_path ?? '', cwd))
+      const realCwd = await realPathOf($, cwd)
+      if (!real || !realCwd || !fileToolAllowed(e.tool, { file_path: real }, realCwd, rules)) why = undefined
+    } else if (e.tool === 'Bash' && typeof input.command === 'string') {
+      why = worktreeAllowed(input.command, cwd, rules)
+    }
     if (!why) return verdict
     count(ctx.stats.approvals, why)
     return { decision: 'allow', reason: `${$.plugin.name}: ${why}` }

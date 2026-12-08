@@ -10,7 +10,7 @@ const RULES = { autoDirs: ['tooling'], worktreeDirs: ['.claude/worktrees'] }
 test('Bash se clasifica por intención, sin envoltorios', async () => {
   const cases: [string, string, string][] = [
     ['scripts/check.sh --fast main', 'gate', 'check.sh --fast'],
-    ['bash scripts/check.sh', 'gate', 'check.sh (completo)'],
+    ['bash scripts/check.sh', 'gate', 'check.sh (full)'],
     ['corepack pnpm verify', 'gate', 'pnpm verify'],
     ['git worktree add ../x', 'git', 'git worktree'],
     ['scripts/git-cleanup.sh --yes', 'git', 'git-cleanup.sh'],
@@ -56,6 +56,8 @@ test('auto-aprobación de ficheros: solo dentro de tooling/', async () => {
   expect(fileToolAllowed('Edit', { file_path: `${ROOT}/toolingX/a` }, ROOT, RULES)).toBeUndefined()
   expect(fileToolAllowed('Edit', { file_path: '/etc/tooling/a' }, ROOT, RULES)).toBeUndefined()
   expect(fileToolAllowed('Bash', { command: 'cat tooling/a' }, ROOT, RULES)).toBeUndefined()
+  expect(fileToolAllowed('Grep', { path: `${ROOT}/tooling`, pattern: 'x' }, ROOT, RULES)).toBeUndefined()
+  expect(fileToolAllowed('Glob', { path: `${ROOT}/tooling`, pattern: '../**' }, ROOT, RULES)).toBeUndefined()
 })
 
 test('auto-aprobación de git worktree: list y remove dentro de .claude/worktrees', async () => {
@@ -70,4 +72,10 @@ test('auto-aprobación de git worktree: list y remove dentro de .claude/worktree
   expect(worktreeAllowed('git worktree remove /tmp/other', ROOT, RULES)).toBeUndefined()
   expect(worktreeAllowed(`git worktree remove ${wt}/a && rm -rf /`, ROOT, RULES)).toBeUndefined()
   expect(worktreeAllowed('git worktree add .claude/worktrees/x', ROOT, RULES)).toBeUndefined()
+  // Lo que la shell expandiría distinto de como lo leemos, nunca.
+  expect(worktreeAllowed('git worktree remove ".claude/worktrees/x"', ROOT, RULES)).toBeUndefined()
+  expect(worktreeAllowed('git worktree remove ~/.claude/worktrees/x', ROOT, RULES)).toBeUndefined()
+  expect(worktreeAllowed('git worktree remove .claude/worktrees/*', ROOT, RULES)).toBeUndefined()
+  expect(worktreeAllowed('git -C "$HOME" worktree remove .claude/worktrees/x', ROOT, RULES)).toBeUndefined()
+  expect(worktreeAllowed('git worktree remove .claude/worktrees/x\nrm -rf /', ROOT, RULES)).toBeUndefined()
 })

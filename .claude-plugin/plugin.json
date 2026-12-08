@@ -1,7 +1,7 @@
 {
   "name": "workflow-telemetry",
   "version": "0.1.0",
-  "description": "Tiempos de sesión y subagentes, auto-aprobación segura de permisos repetitivos y semáforo entre agentes para comandos que comparten CPU y base de datos",
+  "description": "Agent/subagent timing tree in a side pane, safe auto-approval of repetitive permissions, and a cross-agent lock for commands that share CPU and the database",
   "author": {
     "name": "dpadillaor"
   },
@@ -18,50 +18,50 @@
   "userConfig": {
     "statusLine": {
       "type": "boolean",
-      "title": "Barra de estado",
-      "description": "Muestra la línea de tiempos bajo el prompt",
+      "title": "Status line",
+      "description": "Show the timings line under the prompt",
       "default": true
     },
     "autoApprove": {
       "type": "boolean",
-      "title": "Auto-aprobar permisos",
-      "description": "Convierte en 'allow' las preguntas de permiso sobre las carpetas de autoApproveDirs y git worktree list/remove dentro de worktreeDirs. Nunca anula un deny.",
+      "title": "Auto-approve permissions",
+      "description": "Turn permission asks into 'allow' for reads/edits inside autoApproveDirs and git worktree list/remove inside worktreeDirs. Never overrides a deny.",
       "default": true
     },
     "autoApproveDirs": {
       "type": "string",
-      "title": "Carpetas auto-aprobadas",
-      "description": "Relativas al repo, separadas por comas: leer y editar dentro se aprueba solo",
+      "title": "Auto-approved folders",
+      "description": "Repo-relative, comma-separated: reading and editing inside is approved automatically",
       "default": "tooling"
     },
     "worktreeDirs": {
       "type": "string",
-      "title": "Carpetas de worktrees",
-      "description": "Relativas al repo (o absolutas), separadas por comas: git worktree remove se aprueba solo dentro",
+      "title": "Worktree folders",
+      "description": "Repo-relative (or absolute), comma-separated: git worktree remove is approved inside",
       "default": ".claude/worktrees"
     },
     "lock": {
       "type": "boolean",
-      "title": "Semáforo entre agentes",
-      "description": "Encola check.sh, verify, db:* , prisma generate, scratch-db.sh (grupo quality-and-db) e installs (grupo deps)",
+      "title": "Cross-agent lock",
+      "description": "Queue check.sh, verify, db:*, prisma generate, scratch-db.sh (group quality-and-db) and installs (group deps)",
       "default": true
     },
     "lockDir": {
       "type": "string",
-      "title": "Carpeta de los locks",
-      "description": "Donde se crean claude-lock-<hash-repo>-<grupo>.lock",
+      "title": "Lock folder",
+      "description": "Where claude-lock-<repo-hash>-<group>.lock files are created",
       "default": "/tmp"
     },
     "lockTimeoutMinutes": {
       "type": "number",
-      "title": "Timeout del semáforo (min)",
-      "description": "Pasado este tiempo en cola el comando se ejecuta sin lock",
+      "title": "Lock timeout (min)",
+      "description": "After waiting this long in the queue the command runs without the lock",
       "default": 8
     },
     "openPane": {
       "type": "boolean",
-      "title": "Abrir el panel al empezar",
-      "description": "Abre el panel de tiempos a la derecha al empezar cada sesión (si el terminal es lo bastante ancho)",
+      "title": "Open the pane at start",
+      "description": "Open the timings pane on the right when each session starts (if the terminal is wide enough)",
       "default": true
     }
   }
