@@ -11,7 +11,7 @@ export type Classified = { category: CategoryId; sub: string }
 /** Ni cuentan ni deciden: `cd x && pnpm test` es tests. */
 const NOISE = new Set(['cd', 'export', 'echo', 'sleep', 'true', 'set', 'source', '.', 'printf'])
 /** Comandos que crean, cambian, mueven o borran ficheros: siempre escriben. */
-const FILE_WRITERS = new Set(['mkdir', 'rmdir', 'cp', 'mv', 'rm', 'touch', 'ln', 'chmod', 'chown', 'install', 'sponge', 'truncate'])
+export const FILE_WRITERS: ReadonlySet<string> = new Set(['mkdir', 'rmdir', 'cp', 'mv', 'rm', 'touch', 'ln', 'chmod', 'chown', 'install', 'sponge', 'truncate'])
 /** Opciones de xargs que llevan un valor aparte (`-n 1`, `-I {}`). */
 const XARGS_VALUE_FLAGS = new Set(['-n', '-I', '-L', '-P', '-d', '-E', '-s', '-a'])
 /** Opciones de python que llevan un valor aparte (`-W ignore`, `-X dev`). */
@@ -31,7 +31,7 @@ function classifyTokens(t: string[]): Classified | undefined {
   const name = base(head)
   const found = classifyCommand(name, rest)
   // `echo x > f`, `cat > f <<'EOF'`, `grep x f > out`; lo que tiene su propia categoría la conserva.
-  if ((found === undefined || found.category === 'read' || found.category === 'other') && writesFile(rest)) return writing(name)
+  if ((found === undefined || found.category === 'read' || found.category === 'other') && writesFile(t)) return writing(name)
   return found
 }
 
@@ -49,9 +49,13 @@ function classifyCommand(name: string, rest: string[]): Classified | undefined {
   if (FILE_WRITERS.has(name)) return writing(name)
   if (name === 'xargs') return classifyXargs(rest)
   // `tee f` escribe (`tee /dev/null` no); `dd of=f` también; `perl -i` cambia ficheros en su sitio.
-  if (name === 'tee') return rest.some(r => !r.startsWith('-') && r !== '/dev/null') ? writing(name) : { category: 'other', sub: name }
-  if (name === 'dd') return rest.some(r => r.startsWith('of=') && r !== 'of=/dev/null') ? writing(name) : { category: 'other', sub: name }
+  if (name === 'tee') return rest.some(r => !r.startsWith('-') && !r.startsWith('>(') && !NOT_FILES.test(r)) ? writing(name) : { category: 'other', sub: name }
+  if (name === 'dd') return rest.some(r => r.startsWith('of=') && !NOT_FILES.test(r.slice(3))) ? writing(name) : { category: 'other', sub: name }
   if (name === 'perl' && rest.some(r => /^-[A-Za-z]*i/.test(r))) return writing(name)
+  // Descargar o desempaquetar también deja ficheros en disco.
+  if (name === 'wget' || name === 'unzip') return writing(name)
+  if (name === 'curl' && rest.some(r => /^-[A-Za-z]*[oO]$/.test(r) || r === '--output' || r.startsWith('--output=') || r.startsWith('--remote-name'))) return writing(name)
+  if (name === 'tar' && tarWrites(rest)) return writing(name)
   if (isReadOnly(name, rest)) return { category: 'read', sub: name }
   // Un comando de lectura que aquí escribe (`find -delete`, `sed -i`, `sort -o`) escribe; si hace otra cosa (`awk` con `system(`), es otro.
   if (READ.commands?.includes(name) || name === 'sed' || name === 'awk') return { category: editsFiles(name, rest) ? 'writing' : 'other', sub: name }
@@ -94,8 +98,20 @@ function isReadOnly(name: string, rest: string[]): boolean {
   return READ.commands?.includes(name) ?? false
 }
 
-/** Un programa de awk que no solo lee: redirige (`>`), lanza comandos (`system(`) o manda a una tubería (`print |`). */
+/**
+ * Un programa de awk que no solo lee: tiene `>` (una redirección, o una comparación: límite conocido,
+ * va a «otro»), lanza comandos (`system(`) o manda a una tubería (`print |`).
+ */
 const AWK_WRITES = /[>]|system\s*\(|printf?\b[^;{}]*\|/
+/** Un programa de awk que escribe un fichero: `print … > "f"` (un `>` suelto, `$1 > 5`, es una comparación). */
+const AWK_REDIRECT = /\bprintf?\b[^;{}]*>/
+
+/** `tar` que crea o extrae (c, x, r, u, `--extract`…): deja ficheros en disco; listar (`t`) no. */
+function tarWrites(rest: string[]): boolean {
+  if (rest.some(r => /^--(extract|get|create|append|update)$/.test(r))) return true
+  const mode = rest[0] ?? ''
+  return /^-?[A-Za-z]*[xcru]/.test(mode) && !mode.startsWith('--')
+}
 
 /**
  * Si un comando de lectura (o sed/awk) que no solo lee escribe ficheros: `sed -i` o `w`, `awk -i inplace`
@@ -103,7 +119,7 @@ const AWK_WRITES = /[>]|system\s*\(|printf?\b[^;{}]*\|/
  */
 function editsFiles(name: string, rest: string[]): boolean {
   if (name === 'sed') return rest.some(r => r.startsWith('-i') || r.startsWith('--in-place')) || sedWrites(rest)
-  if (name === 'awk') return rest.some(r => r.startsWith('-i')) || rest.some(r => /[>]/.test(unquote(r)))
+  if (name === 'awk') return rest.some(r => r.startsWith('-i')) || rest.some(r => AWK_REDIRECT.test(unquote(r)))
   if (name === 'find') {
     return rest.some((r, i) => r === '-delete' || r.startsWith('-fprint') || r === '-fls'
       || ((r.startsWith('-exec') || r.startsWith('-ok')) && FILE_WRITERS.has(base(rest[i + 1] ?? ''))))
@@ -125,15 +141,30 @@ function sedWrites(rest: string[]): boolean {
   return rest.some(r => !r.startsWith('-') && /(^|[^A-Za-z])[wW]\s+\S/.test(unquote(r)))
 }
 
-/** Redirige la salida normal (`>`, `>>`, `1>`, `&>`, `&>>`) a un fichero que no es /dev/null. */
-function writesFile(rest: string[]): boolean {
-  return rest.some((r, i) => {
+/**
+ * Redirige la salida normal (`>`, `>>`, `1>`, `&>`, `&>>`) a un fichero de verdad: no a /dev/null,
+ * /dev/stdout… (NOT_FILES) ni a una sustitución de procesos (`>(…)`).
+ */
+function writesFile(t: string[]): boolean {
+  let inTest = false
+  let inMath = 0
+  for (let i = 0; i < t.length; i++) {
+    const r = t[i] ?? ''
+    // Dentro de `[[ … ]]` y de `(( … ))`/`$(( … ))`, `>` compara: no redirige.
+    if (r === '[[') inTest = true
+    if (r === ']]') inTest = false
+    inMath += (r.match(/\(\(/g)?.length ?? 0) - (r.match(/\)\)/g)?.length ?? 0)
+    if (inTest || inMath > 0 || /\)\)/.test(r)) continue
     const m = r.match(/^[1&]?>>?(.*)$/)
-    if (!m) return false
-    const target = m[1] || rest[i + 1] || ''
-    return !target.startsWith('&') && target !== '/dev/null'
-  })
+    if (!m) continue
+    const target = m[1] || t[i + 1] || ''
+    if (!target.startsWith('&') && !target.startsWith('(') && !NOT_FILES.test(target)) return true
+  }
+  return false
 }
+
+/** Destinos de una redirección que no son ficheros: /dev/null, la salida o el terminal, un descriptor. */
+const NOT_FILES = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/
 
 function firstWord(rest: string[]): string {
   return rest.find(r => !r.startsWith('-')) ?? ''

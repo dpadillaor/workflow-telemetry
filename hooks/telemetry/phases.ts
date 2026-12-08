@@ -3,7 +3,7 @@
 // cada fase cerrada; el hook decide dónde sumarla.
 
 import { WRITE_TOOLS } from '../tools'
-import { classifyBash, isPythonCommand } from './classify'
+import { FILE_WRITERS, classifyBash, isPythonCommand } from './classify'
 import type { OpenPhase, Phase } from './stats'
 
 /** Lo que el tracker mira de cada trozo del stream (los demás campos no le importan). */
@@ -37,16 +37,30 @@ export function isPythonArgs(json: string): boolean {
 }
 
 /**
- * Comandos que escriben ficheros, o una redirección a uno que no es /dev/null: lo que se mira
- * mientras el JSON está a medias (el clasificador decide con el comando entero).
+ * Mientras el JSON está a medias, solo un comando que siempre escribe al inicio de un segmento
+ * (`rm`, `mkdir`, `… | tee f`) o `sed -i`: un `>` suelto no, que al cerrar puede ser de otra línea
+ * (`pnpm test > out.txt`) o ni siquiera una redirección (`echo "a > b"`).
  */
-const WRITE_HINT = /(^|[\s;&|"(])(mkdir|rmdir|cp|mv|rm|touch|ln|chmod|chown|install|tee|truncate|sponge)\s|(^|[^0-9&>])>>?\s*(?!\/dev\/null|&)[^\s&]/
+const WRITE_HINT = new RegExp(`(^|&&|\\|\\||;|\\||\\n)\\s*(${[...FILE_WRITERS, 'tee'].join('|')})\\s|(^|&&|\\|\\||;|\\||\\n)\\s*sed\\s+(\\S+\\s+)*?-i`)
+
+/** El comando de unos argumentos a medias, hasta donde ha llegado (`\\n` ya como salto de línea). */
+function partialCommand(json: string): string | undefined {
+  const m = json.match(/"command"\s*:\s*"((?:[^"\\]|\\.)*)/)
+  if (!m) return undefined
+  try {
+    return JSON.parse(`"${(m[1] ?? '').replace(/\\$/, '')}"`) as string
+  } catch {
+    return undefined
+  }
+}
 
 /** Los argumentos de un Bash escriben ficheros (y no es Python, que tiene su propia fase). */
 export function isWriteArgs(json: string): boolean {
   const command = commandOf(json)
   if (command !== undefined) return classifyBash(command).category === 'writing'
-  return !isPythonArgs(json) && WRITE_HINT.test(json)
+  // A medias: la pista, y que lo que ya se ve no tenga una línea propia (`rm -rf x && pnpm install` es deps).
+  const partial = partialCommand(json)
+  return partial !== undefined && !isPythonArgs(json) && WRITE_HINT.test(partial) && classifyBash(partial).category === 'writing'
 }
 
 export class PhaseTracker {

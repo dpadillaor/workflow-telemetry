@@ -368,3 +368,25 @@ test('un PermissionDenied cierra justo el diálogo de esa herramienta', async ($
   await $.classic.PermissionDenied({ tool_name: 'Edit', tool_input: { file_path: `${ROOT}/a` }, tool_use_id: 'u2', reason: 'no' })
   expect(await paneText($, /Waiting for you \d/)).toBeUndefined()
 })
+
+test('tras una recarga, un subagente adoptado sale con su modelo antes de ningún paso', async ($, on) => {
+  on('session.cwd', () => ({ value: ROOT }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', () => ({
+    value: [{ id: 'a1', cwd: ROOT, status: 'running', type: 'general-purpose', description: 'Perf review', model: 'claude-opus-5-5', effort: 'high', tokenCount: 0 }],
+  }) as never)
+  await $.command.run(run(''))
+  expect(await paneText($, /^Opu-/)).toBe('Opu-5.5-High')
+})
+
+test('main sale con su modelo desde el arranque, sin esfuerzo hasta su primera petición', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'timings' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ value: undefined }))
+  on('agent.list', () => ({ value: [] }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  expect(await paneText($, /^Son-/)).toBe('Son-5.5')
+})

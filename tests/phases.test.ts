@@ -91,9 +91,22 @@ test('los argumentos de un Bash que escribe ficheros son escribir (fileWrite); P
 })
 
 test('con el JSON a medias, escribir se reconoce por el texto', async () => {
-  expect(isWriteArgs('{"command":"cat > f <<')).toBe(true)
+  // Un `>` suelto no basta en directo (al cerrar decide el comando entero).
+  expect(isWriteArgs('{"command":"cat > f <<')).toBe(false)
   expect(isWriteArgs('{"command":"rm -rf di')).toBe(true)
   expect(isWriteArgs('{"command":"ls 2>&1 | gre')).toBe(false)
   expect(isWriteArgs('{"command":"grep x f > /dev/null && ech')).toBe(false)
   expect(isWriteArgs('{"command":"python3 - > out <<')).toBe(false)
+})
+
+test('en directo, escribir solo por un comando que siempre escribe al inicio de un segmento', async () => {
+  expect(isWriteArgs('{"command":"cd x && mkdir -p a')).toBe(true)
+  expect(isWriteArgs('{"command":"cat f | tee ou')).toBe(true)
+  expect(isWriteArgs('{"command":"sed -i \'s/a/')).toBe(true)
+  expect(isWriteArgs('{"command":"pnpm test > out.t')).toBe(false)
+  expect(isWriteArgs('{"command":"echo \\"a > b')).toBe(false)
+  expect(isWriteArgs('{"command":"pnpm install > /dev/nu')).toBe(false)
+  // Lo que ya se ve tiene su línea: deps gana a rm, como al cerrar.
+  expect(isWriteArgs('{"command":"rm -rf x && pnpm install')).toBe(false)
+  expect(isWriteArgs('{"command":"echo rm -rf')).toBe(false)
 })

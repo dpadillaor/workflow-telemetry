@@ -6,7 +6,7 @@ import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { TelemetryView, TreeLine } from '../../types'
 import { toggleMark, toggled, visibleLines } from './collapse'
-import { bar, clock, compactTokens, statusColor, statusIcon } from './format'
+import { bar, cells, clock, compactTokens, statusColor, statusIcon, textWidth } from './format'
 
 export const PANE_ID = 'timings'
 export const PANE_TITLE = 'Timings'
@@ -47,11 +47,21 @@ const DEFAULT_COLUMNS = 56
 /** Como mínimo se ven estos caracteres del nombre, aunque el panel sea muy estrecho. */
 const MIN_NAME = 6
 
-/** Recorta un nombre a `room` caracteres con «…» al final; nunca a menos de MIN_NAME. */
-export function fitName(name: string, room: number): string {
-  const chars = [...name]
-  const max = Math.max(MIN_NAME, room)
-  return chars.length <= max ? name : `${chars.slice(0, max - 1).join('')}…`
+/**
+ * Recorta un nombre para que, con «…», quepa en `room` columnas (un emoji o un carácter CJK ocupa
+ * dos; una marca combinante, ninguna); nunca a menos de `min` columnas (MIN_NAME si no se dice).
+ */
+export function fitName(name: string, room: number, min = MIN_NAME): string {
+  const max = Math.max(min, room)
+  if (textWidth(name) <= max) return name
+  let out = ''
+  let used = 0
+  for (const c of cells(name)) {
+    if (used + c.width > max - 1) break
+    out += c.text
+    used += c.width
+  }
+  return `${out}…`
 }
 const BAR_W = 9
 
@@ -96,14 +106,18 @@ export async function renderPane($: EngineInterface, e: RenderInput, v: Telemetr
    * queda: dentro de un botón el recorte del motor no actúa y la fila pasaría a dos líneas.
    */
   const nameText = (l: TreeLine, name: string, o: { isAgent: boolean; isDone: boolean }) => {
-    const waitText =
+    let waitText =
       l.status === 'asking' ? `  Waiting for you ${clock(l.askingMs ?? 0)}` : l.status === 'queued' ? `  Queued (lock) ${clock(l.queuedMs ?? 0)}` : ''
     const waitColor = l.status === 'asking' ? statusColor('asking') : statusColor('queued')
     if (o.isAgent) {
-      const room = columns - [...l.branch].length - TOGGLE_W - 2 - ICON_W - TIME_W - PCT_W - BAR_W - waitText.length
+      const budget = columns - textWidth(l.branch) - TOGGLE_W - 2 - ICON_W - TIME_W - PCT_W - BAR_W
+      // Con aviso de espera, el nombre cede su mínimo (se ve lo que quepa, al menos «x…») para que la fila
+      // siga en una línea; si ni eso cabe, se quita el aviso: el color del punto ya dice que espera.
+      if (waitText && budget - waitText.length < 2) waitText = ''
+      const room = budget - waitText.length
       return (
         <Text wrap="truncate-end">
-          <Text bold dimColor={o.isDone} color={agentColor(l)}>{fitName(name, room)}</Text>
+          <Text bold dimColor={o.isDone} color={agentColor(l)}>{fitName(name, room, waitText ? 2 : Math.min(MIN_NAME, Math.max(2, budget)))}</Text>
           {waitText ? <Text color={waitColor}>{waitText}</Text> : null}
         </Text>
       )
@@ -205,7 +219,7 @@ export async function renderPane($: EngineInterface, e: RenderInput, v: Telemetr
     <Box flexDirection="column" paddingTop={1}>
       {/* La leyenda va arriba, fija: abajo se movía cada vez que el árbol crecía o se plegaba. */}
       {shown.length > 0 ? (
-        <Box borderStyle="round" borderDimColor paddingX={1} alignSelf="flex-start">
+        <Box borderStyle="round" borderDimColor paddingX={1}>
           <Text dimColor>
             {shown.map(([status, word], i) => (
               <Text key={status}>

@@ -162,7 +162,11 @@ test('fitName corta con «…» al ancho que queda, nunca por debajo del mínimo
   expect(fitName('Builder', 7)).toBe('Builder')
   expect(fitName('Review the whole diff', 10)).toBe('Review th…')
   expect(fitName('Review the whole diff', 2)).toBe('Revie…') // MIN_NAME = 6
-  expect([...fitName('🤖🤖🤖🤖🤖🤖🤖🤖', 7)].length).toBe(7)
+  // Por columnas: un emoji o un carácter CJK ocupa dos, una marca combinante ninguna.
+  expect(fitName('🤖🤖🤖🤖🤖🤖🤖🤖', 7)).toBe('🤖🤖🤖…')
+  expect(fitName('漢字漢字漢字', 7)).toBe('漢字漢…')
+  expect(fitName('e\u0301'.repeat(10), 6)).toBe(`${'e\u0301'.repeat(5)}…`)
+  expect(fitName('✔\uFE0F✔\uFE0F✔\uFE0F✔\uFE0F', 6)).toBe('✔\uFE0F✔\uFE0F…')
 })
 
 test('en un panel estrecho, un nombre largo queda en una línea terminada en «…»', async ($, on) => {
@@ -179,4 +183,47 @@ test('en un panel estrecho, un nombre largo queda en una línea terminada en «�
   expect(name).not.toContain('\n')
   // Rama, flecha, punto, icono, tiempo y modelo caben al lado en las 50 columnas.
   expect([...name].length).toBeLessThanOrEqual(50 - 4 - 2 - 2 - 3 - 8 - 6 - 9)
+})
+
+test('en un panel muy estrecho, el aviso de espera se quita antes que dejar el nombre sin sitio', async ($, on) => {
+  on('session.cwd', () => ({ value: ROOT }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('classic.PermissionRequest', () => ({}))
+  on('agent.list', () => ({ value: [{ id: 'a1', cwd: ROOT, status: 'running', type: 'Explore', description: 'Searcher agent' }] }) as never)
+  await $.command.run(run)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' } as never)
+  const waiting = async (bodyColumns: number) => {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns } })
+    const t = await ui.find({ type: 'Text', text: /Waiting for you \d/ })
+    await ui.unmount()
+    return t !== undefined
+  }
+  expect(await waiting(90)).toBe(true)
+  expect(await waiting(44)).toBe(false)
+})
+
+test('la leyenda ocupa todo el ancho del panel: su recuadro no se encoge a su texto', async ($, on) => {
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  await $.turn.start({ text: 'hola', turnId: 't1' })
+  const ui = await $.ui.mount(PANE)
+  const tree = await ui.drawn()
+  await ui.unmount()
+  type El = { type?: string; props?: Record<string, unknown>; children?: unknown }
+  const boxes: El[] = []
+  const walk = (x: unknown) => {
+    if (Array.isArray(x)) return x.forEach(walk)
+    if (!x || typeof x !== 'object') return
+    const el = x as El
+    if (el.props?.borderStyle === 'round') boxes.push(el)
+    walk(el.children ?? el.props?.children)
+  }
+  walk(tree)
+  expect(boxes).toHaveLength(1)
+  expect(boxes[0]?.props?.alignSelf).toBeUndefined()
+  expect(boxes[0]?.props?.width).toBeUndefined()
+})
+
+test('un subagente anidado en un panel estrecho no se fuerza al mínimo y su fila no desborda', async () => {
+  // Profundidad 2 a 40 columnas: solo quedan 2 para el nombre.
+  expect(fitName('Review the whole diff', 2, Math.min(6, Math.max(2, 2)))).toBe('R…')
 })

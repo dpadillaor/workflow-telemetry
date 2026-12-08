@@ -74,6 +74,12 @@ async function syncAgents($: EngineInterface, t: Telemetry): Promise<void> {
     }
     // Tokens de uno sin datos propios (adoptado tras una recarga): los que el engine lleva de él.
     if (l.outputTokens === undefined && seedTokens(l, a)) isChanged = true
+    // Su modelo, desde el primer momento (tras una recarga no hay que esperar a su siguiente petición).
+    if (!l.model && a.model) {
+      l.model = a.model
+      l.effort = typeof a.effort === 'string' ? a.effort : undefined
+      isChanged = true
+    }
     const before = [l.isWorktree, l.parentId, l.status, l.type, l.name, l.description]
     // Worktree: solo por su carpeta de trabajo; el engine da la suya propia (un worktree) o la de la sesión.
     if (sessionCwd && a.cwd && a.cwd !== sessionCwd) l.isWorktree = true
@@ -138,6 +144,18 @@ export function registerTelemetry(on: On, t: Telemetry, isPaneOpenAtStart: boole
     } catch {
       // Sin línea que borrar.
     }
+    // El modelo de main, desde el arranque (el esfuerzo llega con su primera petición).
+    $.session
+      .model()
+      .then(model => {
+        const main = loopOf(t.stats, undefined)
+        // Solo un modelo que se sabe abreviar: «Default (recommended)» no dice cuál es; llega con su primera petición.
+        if (!main.model && /opus|sonnet|haiku|fable/i.test(model)) {
+          main.model = model
+          changed($, t, true)
+        }
+      })
+      .catch(() => undefined)
     await $.command.register({ name: COMMAND, description: 'Open the timings pane: where each agent and subagent spends its time' })
     try {
       $.clock.every(TICK_MS, () => {

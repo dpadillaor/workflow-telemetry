@@ -198,7 +198,7 @@ test('los filtros (sort, uniq, cut, jq, tr…) no rompen la lectura', async () =
     ['sort -o out f', 'writing', 'sort'],
     ['uniq a b', 'writing', 'uniq'],
     // Límite: un `>` en un programa de awk cuenta como escritura aunque sea una comparación.
-    ["awk '$1 > 5' f", 'writing', 'awk'],
+    ["awk '$1 > 5' f", 'other', 'awk'],
   ]
   for (const [cmd, category, sub] of cases) {
     expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
@@ -247,4 +247,43 @@ test('todo lo que cambia ficheros es escribir, salvo lo que ya tiene su categor�
   // El semáforo no cambia: escribir no toma lock.
   expect(lockGroupOf('rm -rf dist && cp a b')).toBeUndefined()
   expect(lockGroupOf("cat > f <<'EOF'\nx\nEOF\nscripts/check.sh")).toBe('quality-and-db')
+})
+
+test('no es escribir: /dev/stdout y compañía, `>(…)`, ni un `>` que compara', async () => {
+  const cases: [string, string, string][] = [
+    ['echo x > /dev/stdout', 'other', 'echo'],
+    ['echo x >> /dev/stderr', 'other', 'echo'],
+    ['ls > /dev/tty', 'read', 'ls'],
+    ['ls > /dev/fd/2', 'read', 'ls'],
+    ['cat f | tee >(wc -l)', 'other', 'tee'],
+    ['cat f | tee /dev/stderr', 'other', 'tee'],
+    ['echo $((a > b))', 'other', 'echo'],
+    ["awk '$1 > 5' f", 'other', 'awk'],
+    ["awk '{ if ($2 > 3) print $1 }' f", 'other', 'awk'],
+    ["awk '{print $1 > \"out\"}' f", 'writing', 'awk'],
+    ['echo x > out.txt', 'writing', 'echo'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
+  expect(classifyBash('[[ $a > $b ]] && echo y').category).not.toBe('writing')
+  expect(classifyBash('(( n > 3 )) && echo y').category).not.toBe('writing')
+})
+
+test('descargar o desempaquetar es escribir; git sigue siendo git', async () => {
+  const cases: [string, string, string][] = [
+    ['curl -sSLo out.tgz https://x', 'writing', 'curl'],
+    ['curl -O https://x/a.zip', 'writing', 'curl'],
+    ['curl --output a https://x', 'writing', 'curl'],
+    ['curl -s https://x', 'other', 'curl'],
+    ['wget https://x/a', 'writing', 'wget'],
+    ['tar xzf a.tgz', 'writing', 'tar'],
+    ['tar -cf a.tar dir', 'writing', 'tar'],
+    ['tar tf a.tar', 'other', 'tar'],
+    ['unzip a.zip', 'writing', 'unzip'],
+    ['git checkout -- f', 'git', 'git checkout'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
 })

@@ -39,3 +39,32 @@ export function compactTokens(n: number): string {
   if (n < 999_500) return `${Math.round(n / 1000)}k`
   return `${one(n / 1_000_000)}M`
 }
+
+/** Anchos (East Asian Wide/Fullwidth, CJK, hangul) y pictogramas que se ven como emoji: 2 columnas. */
+const WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3FFFD}]|\p{Emoji_Presentation}/u
+/** Lo que no ocupa columna por sí solo: marcas combinantes, el ZWJ y los selectores de variante. */
+const ZERO = /\p{M}|‍|[︀-️]/u
+
+/** Un texto partido en lo que el terminal dibuja junto (letra con sus marcas, emoji con ZWJ), y sus columnas. */
+export function cells(text: string): { text: string; width: number }[] {
+  const out: { text: string; width: number }[] = []
+  let joined = false
+  for (const ch of text) {
+    const last = out[out.length - 1]
+    if (last && (joined || ZERO.test(ch))) {
+      last.text += ch
+      // Con VS16 (U+FE0F) el carácter se ve como emoji: dos columnas.
+      if (ch === '️') last.width = 2
+      joined = ch === '‍'
+      continue
+    }
+    joined = false
+    out.push({ text: ch, width: WIDE.test(ch) ? 2 : 1 })
+  }
+  return out
+}
+
+/** Columnas que ocupa un texto en el terminal. */
+export function textWidth(text: string): number {
+  return cells(text).reduce((n, c) => n + c.width, 0)
+}
