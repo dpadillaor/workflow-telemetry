@@ -1,23 +1,39 @@
-// El panel lateral: el árbol de agentes, leído de la instantánea del atom.
+// El panel lateral: el árbol de agentes. La vista llega ya construida al dibujar; aquí se
+// guarda solo qué agentes están plegados (cada fila de agente es un botón que lo pliega).
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { TelemetryView, TreeLine } from '../../types'
+import { toggleMark, toggled, visibleLines } from './collapse'
 import { bar, clock, statusColor, statusIcon } from './format'
-import { EMPTY_VIEW } from '../telemetry/view'
 
 export const PANE_ID = 'timings'
 export const PANE_TITLE = 'Timings'
 
-// Cambia la etiqueta si cambia la forma de TelemetryView.
-const viewAtom = atom({ plugin: 'workflow-telemetry', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-9' })
+/** Los agentes plegados, por id. Por defecto ninguno: todo desplegado. */
+const collapsedAtom = atom({ plugin: 'workflow-telemetry', key: 'collapsed' } as const, [] as string[])
 
-export async function publishView($: EngineInterface, view: TelemetryView): Promise<void> {
-  await update($, viewAtom, () => view)
+/** Pliega o despliega un agente (desde el botón de su fila). */
+export async function toggleAgent($: EngineInterface, id: string): Promise<void> {
+  await update($, collapsedAtom, list => toggled(list, id))
 }
 
-const STATUS_W = 2
+/** Un /clear: todo vuelve a verse desplegado. */
+export async function resetCollapsed($: EngineInterface): Promise<void> {
+  await update($, collapsedAtom, () => [])
+}
+
+/** Pide que el panel vuelva a dibujarse (con la vista al día). */
+export function redrawPane($: EngineInterface): void {
+  try {
+    $.ui.invalidate('ui.render')
+  } catch {
+    // Sin redibujo ahora: el siguiente cambio o tick lo pide otra vez.
+  }
+}
+
+const TOGGLE_W = 2
 const ICON_W = 3
 const TIME_W = 8
 
@@ -43,9 +59,9 @@ function agentColor(l: TreeLine): string | undefined {
   return l.depth === 0 || l.status === 'running' || l.status === 'waiting' ? 'claude' : undefined
 }
 
-export async function renderPane($: EngineInterface, e: RenderInput) {
-  const { Box, Text } = $.ui.resolve(e)
-  const v: TelemetryView = await read($, viewAtom)
+export async function renderPane($: EngineInterface, e: RenderInput, v: TelemetryView) {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  const collapsed = new Set(await read($, collapsedAtom))
 
   // Columnas de ancho fijo a la derecha: el motor alinea, sea cual sea el ancho de los emojis.
   const cells = (time: string, pct: string, barText: string, o: { bold?: boolean; dim?: boolean; barColor?: string }) => [
@@ -60,52 +76,75 @@ export async function renderPane($: EngineInterface, e: RenderInput) {
     </Box>,
   ]
 
-  const row = (l: TreeLine) => {
-    if (l.kind === 'gap') return <Text dimColor>{l.branch}</Text>
-    const isAgent = l.kind === 'agent'
-    const isDone = isAgent && l.depth > 0 && (l.status === 'done' || l.status === 'failed')
-    // El icono va en su columna de ancho fijo: el texto empieza siempre en el mismo sitio.
-    const [icon, name] = isAgent ? ['🤖', l.label] : splitIcon(l.label)
-    // Un agente no es una parte del tiempo de su padre (corre en paralelo o en
-    // segundo plano): sin porcentaje ni barra. Solo las categorías los llevan.
-    const pct = isAgent ? '' : `${Math.round(l.share * 100)}%`
+  /** Nombre, detalle y lo que lleva esperando: la parte de la fila que se corta si no cabe. */
+  const nameText = (l: TreeLine, name: string, o: { isAgent: boolean; isDone: boolean }) => (
+    <Text wrap="truncate-end">
+      {o.isAgent ? (
+        <Text bold dimColor={o.isDone} color={agentColor(l)}>{name}</Text>
+      ) : (
+        <Text>{name}</Text>
+      )}
+      {l.detail ? <Text dimColor>{`  ${l.detail}`}</Text> : null}
+      {l.status === 'asking' ? <Text color={statusColor('asking')}>{`  Waiting for you ${clock(l.askingMs ?? 0)}`}</Text> : null}
+      {l.status === 'queued' ? <Text color={statusColor('queued')}>{`  Queued (lock) ${clock(l.queuedMs ?? 0)}`}</Text> : null}
+    </Text>
+  )
+
+  const branch = (l: TreeLine) => (
+    <Box flexShrink={0}>
+      <Text dimColor>{l.branch}</Text>
+    </Box>
+  )
+
+  /**
+   * Un agente: la fila entera (salvo su rama y su tiempo) es un botón sin marco que lo pliega.
+   * Dentro de un botón solo caben textos: flecha y punto de estado van en texto de ancho fijo
+   * (2 + 2 columnas) y el 🤖 ocupa las 3 de la columna de iconos, así el nombre empieza donde el
+   * de sus categorías.
+   */
+  const agentRow = (l: TreeLine) => {
+    const id = l.id ?? l.label
+    const isDone = l.depth > 0 && (l.status === 'done' || l.status === 'failed')
     return (
       <Box flexDirection="row">
-        <Box flexShrink={0}>
-          <Text dimColor>{l.branch}</Text>
-        </Box>
-        {isAgent ? (
-          <Box width={STATUS_W} flexShrink={0}>
+        {branch(l)}
+        <Box flexGrow={1} flexShrink={1} overflow="hidden">
+          <Button key={`agent:${id}`} plain onPress={() => toggleAgent($, id)}>
+            <Text dimColor>{toggleMark(collapsed.has(id)).padEnd(TOGGLE_W)}</Text>
             <Text color={statusColor(l.status)}>{statusIcon(l)}</Text>
-          </Box>
-        ) : null}
+            <Text> </Text>
+            <Text dimColor={isDone}>🤖</Text>
+            <Text>{' '.repeat(ICON_W - 2)}</Text>
+            {nameText(l, l.label, { isAgent: true, isDone })}
+          </Button>
+        </Box>
+        {/* Un agente no lleva % ni barra: en ese hueco, a la derecha del tiempo, va su modelo. */}
+        {cells(clock(l.ms), '', '', { bold: true, dim: isDone })[0]}
+        {/* Empieza donde el primer dígito de un porcentaje de dos cifras («46%»), alineado a la derecha en PCT_W. */}
+        <Box width={PCT_W + BAR_W} flexShrink={0} paddingLeft={PCT_W - 3}>
+          <Text color={l.model ? modelColor(l.model) : undefined} dimColor={isDone} wrap="truncate-end">{l.model ?? ''}</Text>
+        </Box>
+      </Box>
+    )
+  }
+
+  const row = (l: TreeLine) => {
+    if (l.kind === 'gap') return <Text dimColor>{l.branch}</Text>
+    if (l.kind === 'agent') return agentRow(l)
+    // El icono va en su columna de ancho fijo: el texto empieza siempre en el mismo sitio.
+    const [icon, name] = splitIcon(l.label)
+    // Un agente no es una parte del tiempo de su padre (corre en paralelo o en
+    // segundo plano): sin porcentaje ni barra. Solo las categorías los llevan.
+    return (
+      <Box flexDirection="row">
+        {branch(l)}
         <Box width={ICON_W} flexShrink={0}>
-          <Text dimColor={isDone}>{icon}</Text>
+          <Text>{icon}</Text>
         </Box>
         <Box flexGrow={1} flexShrink={1} overflow="hidden">
-          <Text wrap="truncate-end">
-            {isAgent ? (
-              <Text bold dimColor={isDone} color={agentColor(l)}>{name}</Text>
-            ) : (
-              <Text>{name}</Text>
-            )}
-            {l.detail ? <Text dimColor>{`  ${l.detail}`}</Text> : null}
-            {l.status === 'asking' ? <Text color={statusColor('asking')}>{`  Waiting for you ${clock(l.askingMs ?? 0)}`}</Text> : null}
-            {l.status === 'queued' ? <Text color={statusColor('queued')}>{`  Queued (lock) ${clock(l.queuedMs ?? 0)}`}</Text> : null}
-          </Text>
+          {nameText(l, name, { isAgent: false, isDone: false })}
         </Box>
-        {isAgent ? (
-          // Un agente no lleva % ni barra: en ese hueco, a la derecha del tiempo, va su modelo.
-          [
-            cells(clock(l.ms), '', '', { bold: true, dim: isDone })[0],
-            // Empieza donde el primer dígito de un porcentaje de dos cifras («46%»), alineado a la derecha en PCT_W.
-            <Box width={PCT_W + BAR_W} flexShrink={0} paddingLeft={PCT_W - 3}>
-              <Text color={l.model ? modelColor(l.model) : undefined} dimColor={isDone} wrap="truncate-end">{l.model ?? ''}</Text>
-            </Box>,
-          ]
-        ) : (
-          cells(clock(l.ms), pct, bar(l.share, BAR_W - 1), { dim: true, barColor: 'subtle' })
-        )}
+        {cells(clock(l.ms), `${Math.round(l.share * 100)}%`, bar(l.share, BAR_W - 1), { dim: true, barColor: 'subtle' })}
       </Box>
     )
   }
@@ -113,7 +152,7 @@ export async function renderPane($: EngineInterface, e: RenderInput) {
   return (
     <Box flexDirection="column" paddingTop={1}>
       {v.lines.length === 0 && <Text dimColor>No timings yet.</Text>}
-      {v.lines.map(row)}
+      {visibleLines(v.lines, collapsed).map(row)}
       <Text> </Text>
       <Text dimColor>
         <Text color={statusColor('running')}>●</Text> Working  <Text color={statusColor('waiting')}>●</Text> Waiting for a subagent{'  '}

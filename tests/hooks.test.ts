@@ -56,7 +56,6 @@ test('main se llama como la sesión: el último /rename gana al título automát
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
   on('clock.sleep', () => ({ value: undefined }))
-  on('ui.status', () => ({ value: undefined }))
   on('agent.list', () => ({ value: [] }))
   on('session.info', () => ({ value: { transcriptPath: '/t/s1.jsonl' } }) as never)
   on('fs.stat', () => ({ value: { size: transcript.length } }) as never)
@@ -94,7 +93,6 @@ test('el panel se dibuja en terminal y desktop; un /clear lo pone a cero', async
   on('tool.call', () => ({ result: {} }))
   on('tool.run', () => ({ result: {} }))
   on('clock.every', () => ({ value: undefined }))
-  on('ui.status', () => ({ value: undefined }))
   on('agent.list', () => ({ value: [] }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
 
@@ -132,7 +130,6 @@ test('main toma el título que Claude Code pone tras el primer prompt, y otra ve
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('clock.every', () => ({ value: undefined }))
-  on('ui.status', () => ({ value: undefined }))
   on('agent.list', () => ({ value: [] }))
   on('session.info', () => ({ value: { transcriptPath: '/t/s1.jsonl' } }) as never)
   on('fs.stat', () => ({ value: { size: transcript.length } }) as never)
@@ -166,7 +163,6 @@ test('main toma el título que Claude Code pone tras el primer prompt, y otra ve
 
 test('un diálogo de permiso para el cronómetro: se ve «Waiting for you» hasta que la herramienta corre', async ($, on) => {
   on('session.cwd', () => ({ value: ROOT }))
-  on('ui.status', () => ({ value: undefined }))
   on('tool.check', () => ({ decision: 'ask' }))
   on('tool.run', () => ({ result: {} }))
   const settle = async () => {
@@ -194,7 +190,6 @@ test('un diálogo de permiso para el cronómetro: se ve «Waiting for you» hast
 test('un subagente es worktree por su carpeta de trabajo, no por los ficheros que lee', async ($, on) => {
   let agents = [{ id: 'a1', cwd: ROOT, status: 'running', type: 'Explore', description: 'leer' }]
   on('session.cwd', () => ({ value: ROOT }))
-  on('ui.status', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.list', () => ({ value: agents }) as never)
   on('tool.check', () => ({ decision: 'allow' }))
@@ -240,7 +235,6 @@ test('sin título automático, main deja de buscarlo tras 3 turnos (hasta un /re
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('clock.every', () => ({ value: undefined }))
-  on('ui.status', () => ({ value: undefined }))
   on('session.info', () => {
     reads++
     return { value: { transcriptPath: '/t/s1.jsonl' } } as never
@@ -270,7 +264,6 @@ test('worktree se compara con la carpeta del arranque, no con la actual tras un 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
   on('session.cwd', () => ({ value: cwd }))
-  on('ui.status', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.list', () => ({ value: [{ id: 'a1', cwd: ROOT, status: 'running', type: 'Explore', description: 'leer' }] }) as never)
   on('tool.check', () => ({ decision: 'allow' }))
@@ -289,7 +282,6 @@ test('worktree se compara con la carpeta del arranque, no con la actual tras un 
 function permissionRig(on: On) {
   // Ningún hook contesta el diálogo: queda abierto, esperando a una persona.
   on('classic.PermissionRequest', () => ({}))
-  on('ui.status', () => ({ value: undefined }))
   on('tool.run', () => ({ result: {} }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))

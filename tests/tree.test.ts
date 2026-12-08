@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CATEGORY_LABEL } from '../hooks/telemetry/categories'
-import { add, addPhase, askFor, loopOf, newStats, queueFor, shortModel, toolEnd, toolStart, waitFor } from '../hooks/telemetry/stats'
+import { shortModel } from '../hooks/telemetry/names'
+import { add, addPhase, askFor, loopOf, newStats, queueFor, toolEnd, toolStart, waitFor } from '../hooks/telemetry/stats'
 import { buildTree, flatten } from '../hooks/telemetry/tree'
 import { statusColor, statusIcon } from '../hooks/ui/format'
 

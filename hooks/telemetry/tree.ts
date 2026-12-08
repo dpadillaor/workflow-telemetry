@@ -2,11 +2,14 @@
 // los subagentes que lanzó. Puro: lo usa el panel.
 
 import type { Status, TreeLine, TreeNode } from '../../types'
-import { MIN_SHARE } from '../config'
 import { categoryDef, parseToolKey } from './categories'
 import type { CategoryId } from './categories'
-import { MAIN, kindOf, lifeOf, modelTag, nameOf } from './stats'
+import { kindOf, modelTag, nameOf } from './names'
+import { MAIN, lifeOf } from './stats'
 import type { Bucket, LoopStats, Phase, Stats } from './stats'
+
+/** Lo que en pantalla redondea a 0 % (menos de esto del agente) va a «More». */
+const MIN_SHARE = 0.005
 
 /**
  * Una hoja de una categoría. `listed`: sale en el detalle («Edit ×3»); las fases del modelo
@@ -68,11 +71,24 @@ function statusOf(l: LoopStats): Status {
   return l.status
 }
 
+/** Los hijos de cada agente, por id del padre: se calcula una vez por árbol. */
+type Children = ReadonlyMap<string, readonly LoopStats[]>
 
+function childrenIndex(s: Stats): Children {
+  const byParent = new Map<string, LoopStats[]>()
+  for (const k of s.loops.values()) {
+    if (k.id === MAIN) continue
+    const p = k.parentId ?? MAIN
+    const list = byParent.get(p)
+    if (list) list.push(k)
+    else byParent.set(p, [k])
+  }
+  return byParent
+}
 
-function agentNode(s: Stats, l: LoopStats, now: number): TreeNode {
+function agentNode(s: Stats, l: LoopStats, now: number, byParent: Children): TreeNode {
   const ms = lifeOf(l, now)
-  const kids = [...s.loops.values()].filter(k => k.id !== MAIN && (k.parentId ?? MAIN) === l.id)
+  const kids = byParent.get(l.id) ?? []
   const cats = categories(l)
   const shown = cats.filter(c => c.ms > 0 && c.ms >= ms * MIN_SHARE)
   const hidden = cats.filter(c => !shown.includes(c))
@@ -86,21 +102,22 @@ function agentNode(s: Stats, l: LoopStats, now: number): TreeNode {
   // Misma regla que las demás líneas: se ve si en pantalla sale al 1 % o más.
   if (overhead > 0 && overhead >= ms * MIN_SHARE) children.push({ kind: 'cat', label: '🔩 Overhead', detail: 'engine between steps', ms: overhead, children: [] })
   const subs = kids
-    .map(k => agentNode(s, k, now))
+    .map(k => agentNode(s, k, now, byParent))
     .sort((a, b) => isActive(a) === isActive(b) ? b.ms - a.ms : isActive(a) ? -1 : 1)
   const askingMs = l.askStartedAt !== undefined ? now - l.askStartedAt : undefined
   const queuedMs = l.queueStartedAt !== undefined ? now - l.queueStartedAt : undefined
-  return { kind: 'agent', label: nameOf(l, s.title), detail: kindOf(l), ms, status: statusOf(l), model: modelTag(l), askingMs, queuedMs, children: [...children, ...subs] }
+  return { kind: 'agent', id: l.id, label: nameOf(l, s.title), detail: kindOf(l), ms, status: statusOf(l), model: modelTag(l), askingMs, queuedMs, children: [...children, ...subs] }
 }
 
 export function buildTree(s: Stats, now: number): TreeNode {
-  return agentNode(s, s.loops.get(MAIN) ?? [...s.loops.values()][0]!, now)
+  return agentNode(s, s.loops.get(MAIN) ?? [...s.loops.values()][0]!, now, childrenIndex(s))
 }
 
 function lineOf(node: TreeNode, branch: string, parentMs: number, depth: number): TreeLine {
   return {
     branch,
     kind: node.kind,
+    id: node.id,
     label: node.label,
     detail: node.detail,
     ms: node.ms,

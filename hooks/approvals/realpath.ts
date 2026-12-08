@@ -2,7 +2,8 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import { REALPATH_MAX_DEPTH } from '../config'
+/** Carpetas que como mucho se suben al resolver la ruta real de un fichero. */
+const REALPATH_MAX_DEPTH = 64
 
 /** Si el nombre está en su carpeta aunque no se pueda resolver (un enlace roto). */
 async function isListed($: EngineInterface, path: string): Promise<boolean> {

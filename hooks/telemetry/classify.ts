@@ -3,7 +3,7 @@
 // Qué comandos caen en cada categoría lo dice la tabla de categories.ts.
 
 import { RUNNERS, base, segments, unquote, unwrap } from '../shell/parse'
-import { BY_PRIORITY, categoryDef } from './categories'
+import { CATEGORIES, VERB_COMMANDS, categoryDef } from './categories'
 import type { CategoryDef, CategoryId } from './categories'
 
 export type Classified = { category: CategoryId; sub: string }
@@ -101,7 +101,7 @@ function firstWord(rest: string[]): string {
 
 function classifyRunner(runner: string, rest: string[]): Classified {
   const verb = rest[0] ?? ''
-  const byVerb = BY_PRIORITY.find(c => c.runnerVerbs?.includes(verb))
+  const byVerb = CATEGORIES.find(c => c.runnerVerbs?.includes(verb))
   if (byVerb) return { category: byVerb.id, sub: `${runner} ${verb}` }
   return classifyName(verb, rest.slice(1), runner)
 }
@@ -110,13 +110,16 @@ function nameMatches(c: CategoryDef, name: string): boolean {
   return (c.commands?.includes(name) ?? false) || (c.prefixes?.some(p => name.startsWith(p)) ?? false)
 }
 
-/** Por la tabla: la primera categoría (por prioridad) que reconoce el nombre, o la suborden que la supera. */
+/**
+ * Por la tabla: la primera categoría (por prioridad) que reconoce el nombre; o la de su suborden
+ * si el comando no tiene categoría o es un linter (`ruff format` es format, `prisma format` sigue en db).
+ */
 function classifyName(name: string, rest: string[], runner?: string): Classified {
-  const byName = name ? BY_PRIORITY.find(c => nameMatches(c, name)) : undefined
-  const bySub = BY_PRIORITY.find(c => c.subcommands?.includes(rest[0] ?? ''))
-  const c = bySub && (!byName || bySub.subcommandsOver?.includes(byName.id)) ? bySub : byName
+  const byName = name ? CATEGORIES.find(c => nameMatches(c, name)) : undefined
+  const bySub = CATEGORIES.find(c => c.subcommands?.includes(rest[0] ?? ''))
+  const c = bySub && (!byName || byName.id === 'lint') ? bySub : byName
   if (!c) return { category: 'other', sub: (runner ? `${runner} ${name}` : name) || '(empty)' }
-  if (c === byName && c.verbCommands?.includes(name)) return { category: c.id, sub: `${name} ${firstWord(rest)}`.trim() }
+  if (c === byName && VERB_COMMANDS.has(name)) return { category: c.id, sub: `${name} ${firstWord(rest)}`.trim() }
   return { category: c.id, sub: runner ? `${runner} ${name}` : name }
 }
 

@@ -4,6 +4,8 @@ export type Status = 'running' | 'done' | 'failed' | 'waiting' | 'asking' | 'que
 /** Un nodo del árbol: un agente (con hijos) o una categoría de tiempo (hoja). */
 export type TreeNode = {
   kind: 'agent' | 'cat'
+  /** En un agente: su id (`main` o el del subagente), con el que se pliega en el panel. */
+  id?: string
   label: string
   /** En una categoría: los comandos o herramientas que más tiempo comieron. */
   detail: string
@@ -23,6 +25,8 @@ export type TreeLine = {
   branch: string
   /** `gap`: línea vacía que separa las categorías de los subagentes. */
   kind: 'agent' | 'cat' | 'gap'
+  /** En un agente: su id. */
+  id?: string
   label: string
   detail: string
   ms: number
@@ -42,6 +46,7 @@ export type TelemetryView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'workflow-telemetry': { view: Shaped<TelemetryView> }
+    /** Los agentes plegados en el panel (por id): hasta un /clear. */
+    'workflow-telemetry': { collapsed: string[] }
   }
 }

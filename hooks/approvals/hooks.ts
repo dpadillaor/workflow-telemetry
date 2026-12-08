@@ -4,11 +4,13 @@
 
 import type { On } from 'claude-code'
 
-import type { ApprovalsConfig } from '../config'
 import { normalize } from '../paths'
 import { filePathOf } from '../tools'
 import { realPathOf } from './realpath'
 import { fileToolAllowed, worktreeAllowed } from './rules'
+import type { Rules } from './rules'
+
+export type ApprovalsConfig = { enabled: boolean; rules: Rules }
 
 export function registerApprovals(on: On, cfg: ApprovalsConfig): void {
   if (!cfg.enabled) return

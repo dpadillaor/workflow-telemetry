@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { PhaseTracker } from '../hooks/telemetry/phases'
+import { PhaseTracker, isPythonArgs } from '../hooks/telemetry/phases'
 import type { Phase } from '../hooks/telemetry/stats'
 
 /** Un tracker que apunta cada fase cerrada: [fase, ms, llamadas]. */
@@ -49,4 +49,31 @@ test('varios bloques de herramienta seguidos se cuentan por separado; finish cie
   t.onChunk({ kind: 'tool', name: 'Grep' }, 50)
   t.finish(80)
   expect(closed).toEqual([['waiting', 10, 0], ['toolArgs', 30, 1], ['toolArgs', 30, 1]])
+})
+
+test('un trozo `engine` fuera de la espera no cambia de fase', async () => {
+  const { t, closed } = track()
+  t.onChunk({ kind: 'text' }, 0)
+  t.onChunk({ kind: 'engine' }, 500)
+  t.finish(1_000)
+  expect(closed).toEqual([['waiting', 0, 0], ['writing', 1_000, 1]])
+})
+
+test('tras escribir un fichero, el razonamiento vuelve a ser thinking', async () => {
+  const { t, closed } = track()
+  t.onChunk({ kind: 'tool', name: 'Edit' }, 0)
+  t.onChunk({ kind: 'input', json: '{"file_path":"a"}' }, 100)
+  t.onChunk({ kind: 'thinking' }, 600)
+  t.finish(1_000)
+  expect(closed).toEqual([['waiting', 0, 0], ['fileWrite', 600, 1], ['thinking', 400, 1]])
+})
+
+test('con el JSON de un Bash a medias, se reconoce Python por el texto', async () => {
+  expect(isPythonArgs('{"command":"python3 -c \'print(1)')).toBe(true)
+  expect(isPythonArgs('{"command":"git sta')).toBe(false)
+  const { t, closed } = track()
+  t.onChunk({ kind: 'tool', name: 'Bash' }, 0)
+  t.onChunk({ kind: 'input', json: '{"command":"python3 - <<' }, 100)
+  t.finish(500) // el stream se cortó: el JSON nunca cerró
+  expect(closed).toEqual([['waiting', 0, 0], ['pythonWrite', 500, 1]])
 })

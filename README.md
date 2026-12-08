@@ -11,19 +11,20 @@ Mod de Claude Code que junta tres cosas para flujos con varios agentes en parale
 - **Panel «Timings» a la derecha** (se abre solo al empezar si el terminal es ancho; `/timings` lo abre siempre; `ctrl+x` cambia de panel). Un árbol: cada agente con sus categorías de tiempo sangradas debajo y, colgando con `├─▶`, los subagentes que lanzó; un punto de color con su estado; modelo y esfuerzo con un color por familia; tiempo, y en las categorías % del agente y barra, en columnas alineadas:
 
   ```
-  ● 🤖 main                          4:00  Son-5.5-Med
+  ▾ ● 🤖 main                        4:00  Son-5.5-Med
   │   🧠 Thinking                               1:50   46%  ████░░░░
   │   📝 Writing  Edit ×6, Write ×2             1:25   35%  ███░░░░░
   │   🔧 Other  claude ×3                       0:12    5%  ░░░░░░░░
   │   · More (2)  🌿 Git, 🐙 GitHub (gh)          0:01    0%
   │   🔩 Overhead  engine between steps         0:32   13%  █░░░░░░░
   │
-  └─▶ ● 🤖 Build X  general-purpose      0:10  Hak-5.5
+  └─▶ ▾ ● 🤖 Build X  general-purpose    0:10  Hak-5.5
           🔧 Other  sleep ×2                    0:05   50%  ████░░░░
   ```
 
   El tiempo de un agente es el de sus turnos (cuando está trabajando), no el reloj, así que sus líneas suman su tiempo: Claude (`🧠 Thinking`), escribir ficheros (`📝 Writing`), herramientas agrupadas por categoría, `· More (N)` para lo que redondea a 0 % y `🔩 Overhead` para el engine entre pasos (hooks, permisos, preparar la petición). Mientras un agente espera a un subagente su cronómetro se pausa (punto amarillo): ese tiempo es del hijo. El punto de cada agente da su estado por color: verde trabajando, amarillo esperando a un subagente, azul esperando a que contestes (con cuánto lleva esperando al lado, sin contar en su tiempo), gris terminado, rojo falló. Agentes sin % ni barra: no son una parte del tiempo del padre.
   Nombre de un subagente: su `name`, si no su descripción, si no el tipo y las primeras palabras de su prompt.
+  Cada fila de agente se pliega y despliega al pulsarla (clic, o Enter con el panel enfocado y la fila seleccionada): plegado (`▸`) deja solo su línea, sin sus categorías ni sus subagentes. Por defecto todo está desplegado (`▾`); lo plegado se mantiene hasta un `/clear`.
 - Los tiempos solo vuelven a cero con `/clear` (o al recargar el mod).
 
 La auto-aprobación y el semáforo funcionan por debajo y no salen en el panel; el semáforo avisa con un toast cuando un agente espera en cola.
