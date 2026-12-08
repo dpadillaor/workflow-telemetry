@@ -194,20 +194,38 @@ test('un subagente es worktree por su carpeta de trabajo, no por los ficheros qu
   on('agent.list', () => ({ value: agents }) as never)
   on('tool.check', () => ({ decision: 'allow' }))
   on('tool.run', () => ({ result: {} }))
+  const owner = lockOwnerRig(on, $)
   const kind = async () => {
     await $.command.run(run(''))
-    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-    const t = await ui.find({ type: 'Text', text: /Explore/ })
-    await ui.unmount()
-    return t?.text.trim()
+    return owner('a1')
   }
 
   await $.tool.call({ tool: 'Read', file_path: `${ROOT}/.claude/worktrees/x/a.ts`, agentId: 'a1' })
   await $.tool.call({ tool: 'Write', file_path: `${ROOT}/notes.md`, content: 'see /.claude/worktrees/', agentId: 'a1' })
-  expect(await kind()).toBe('leer  Explore')
+  expect(await kind()).toBe('leer (Explore) · pnpm verify')
   agents = [{ ...agents[0]!, cwd: `${ROOT}/.claude/worktrees/x` }]
-  expect(await kind()).toBe('leer  Explore · wt')
+  expect(await kind()).toBe('leer (Explore · wt) · pnpm verify')
 })
+
+/**
+ * El panel ya no pinta el tipo de un agente: «· wt» se ve en el dueño de un lock, que lleva
+ * nombre y tipo (labelOf). Devuelve una función que lanza un `pnpm verify` del agente y lee
+ * el dueño que escribió en el fichero del lock.
+ */
+function lockOwnerRig(on: On, $: Engine) {
+  let written = ''
+  on('session.root', () => ({ value: ROOT }))
+  on('fs.write', (_, e) => {
+    written = e.text
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('fs.remove', () => ({ value: { isDeleted: true, version: 1 } }))
+  return async (agentId: string) => {
+    await $.tool.call({ tool: 'Bash', command: 'pnpm verify', agentId })
+    return (JSON.parse(written) as { owner: string }).owner
+  }
+}
+
 
 test('tras una recarga, un subagente que ya trabajaba aparece al momento; uno terminado no', async ($, on) => {
   on('session.cwd', () => ({ value: ROOT }))
@@ -222,7 +240,8 @@ test('tras una recarga, un subagente que ya trabajaba aparece al momento; uno te
   // Ningún evento de esos agentes: el mod acaba de cargarse.
   await $.command.run(run(''))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /Perf review/ }))?.text).toBe('Perf review  general-purpose')
+  // El panel ya no pinta el tipo de un agente: solo su nombre.
+  expect((await ui.find({ type: 'Text', text: /Perf review/ }))?.text).toBe('Perf review')
   expect(await ui.find({ type: 'Text', text: /Old search/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -269,13 +288,13 @@ test('worktree se compara con la carpeta del arranque, no con la actual tras un 
   on('tool.check', () => ({ decision: 'allow' }))
   on('tool.run', () => ({ result: {} }))
 
+  const owner = lockOwnerRig(on, $)
+
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   cwd = `${ROOT}/packages/x` // el Bash de main hizo cd
   await $.tool.call({ tool: 'Read', file_path: `${ROOT}/a.ts`, agentId: 'a1' })
   await $.command.run(run(''))
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /Explore/ }))?.text.trim()).toBe('leer  Explore')
-  await ui.unmount()
+  expect(await owner('a1')).toBe('leer (Explore) · pnpm verify')
 })
 
 /** Montaje mínimo para los tests de permisos: un turno de main en marcha. */

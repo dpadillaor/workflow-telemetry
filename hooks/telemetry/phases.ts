@@ -3,7 +3,7 @@
 // cada fase cerrada; el hook decide dónde sumarla.
 
 import { WRITE_TOOLS } from '../tools'
-import { isPythonCommand } from './classify'
+import { classifyBash, isPythonCommand } from './classify'
 import type { OpenPhase, Phase } from './stats'
 
 /** Lo que el tracker mira de cada trozo del stream (los demás campos no le importan). */
@@ -15,18 +15,38 @@ export type PhaseSink = (phase: Phase, ms: number, calls: number) => void
 /** La fase en curso cambió (undefined: ya no hay ninguna abierta). */
 export type OpenSink = (open: OpenPhase | undefined) => void
 
-/** Hasta este tamaño se miran los argumentos de un Bash en curso: `python3 …` va al principio. */
-const PYTHON_PEEK_CHARS = 512
+/** Hasta este tamaño se miran los argumentos de un Bash en curso: `python3 …` o `cat > f` van al principio. */
+const PEEK_CHARS = 512
 
-/** Los argumentos (JSON) de un Bash ejecutan Python; si aún no parsean, se mira el texto. */
-export function isPythonArgs(json: string): boolean {
+/** El comando de los argumentos (JSON) de un Bash; undefined si aún no parsean (un bloque a medias). */
+function commandOf(json: string): string | undefined {
   try {
     const args: unknown = JSON.parse(json)
-    if (args && typeof args === 'object' && 'command' in args && typeof args.command === 'string') return isPythonCommand(args.command)
+    if (args && typeof args === 'object' && 'command' in args && typeof args.command === 'string') return args.command
   } catch {
     // JSON incompleto: un bloque cortado.
   }
+  return undefined
+}
+
+/** Los argumentos (JSON) de un Bash ejecutan Python; si aún no parsean, se mira el texto. */
+export function isPythonArgs(json: string): boolean {
+  const command = commandOf(json)
+  if (command !== undefined) return isPythonCommand(command)
   return /\bpython\d*(\.\d+)?\s/.test(json)
+}
+
+/**
+ * Comandos que escriben ficheros, o una redirección a uno que no es /dev/null: lo que se mira
+ * mientras el JSON está a medias (el clasificador decide con el comando entero).
+ */
+const WRITE_HINT = /(^|[\s;&|"(])(mkdir|rmdir|cp|mv|rm|touch|ln|chmod|chown|install|tee|truncate|sponge)\s|(^|[^0-9&>])>>?\s*(?!\/dev\/null|&)[^\s&]/
+
+/** Los argumentos de un Bash escriben ficheros (y no es Python, que tiene su propia fase). */
+export function isWriteArgs(json: string): boolean {
+  const command = commandOf(json)
+  if (command !== undefined) return classifyBash(command).category === 'writing'
+  return !isPythonArgs(json) && WRITE_HINT.test(json)
 }
 
 export class PhaseTracker {
@@ -54,7 +74,7 @@ export class PhaseTracker {
     } else if (k === 'input') {
       if (this.bashJson !== undefined) this.bashJson += chunk.json ?? ''
       if (this.phase !== 'fileWrite') this.switchTo('toolArgs', now)
-      this.peekPython()
+      this.peek()
     }
   }
 
@@ -65,13 +85,22 @@ export class PhaseTracker {
   }
 
   /**
-   * Mientras se escribe un Bash, si ya se ve que ejecuta Python, la fase abierta cuenta como
-   * escribir un script (como al cerrarse). Solo mira el principio: no repasa scripts largos.
+   * Mientras se escribe un Bash, si ya se ve que ejecuta Python o escribe ficheros, la fase abierta
+   * cuenta como escribir un script o un fichero (como al cerrarse). Solo mira el principio: no repasa
+   * scripts largos.
    */
-  private peekPython(): void {
+  private peek(): void {
     const json = this.bashJson
-    if (this.phase !== 'toolArgs' || json === undefined || json.length > PYTHON_PEEK_CHARS) return
+    if (this.phase !== 'toolArgs' || json === undefined || json.length > PEEK_CHARS) return
     if (isPythonArgs(json)) this.onOpen?.({ phase: 'pythonWrite', since: this.since })
+    else if (isWriteArgs(json)) this.onOpen?.({ phase: 'fileWrite', since: this.since })
+  }
+
+  /** En qué fase suma el bloque en curso: los argumentos de un Bash que ejecuta Python o escribe ficheros no son pensar. */
+  private closingPhase(): Phase {
+    if (this.phase !== 'toolArgs' || this.bashJson === undefined) return this.phase
+    if (isPythonArgs(this.bashJson)) return 'pythonWrite'
+    return isWriteArgs(this.bashJson) ? 'fileWrite' : 'toolArgs'
   }
 
   private switchTo(p: Phase, now: number): void {
@@ -80,8 +109,7 @@ export class PhaseTracker {
 
   /** Cierra la fase en curso y abre `next` (sin avisar de ella si `isReopened` es false: el stream acabó). */
   private close(next: Phase, now: number, isReopened = true): void {
-    const isPython = this.phase === 'toolArgs' && this.bashJson !== undefined && isPythonArgs(this.bashJson)
-    this.sink(isPython ? 'pythonWrite' : this.phase, now - this.since, this.phase === 'waiting' ? 0 : 1)
+    this.sink(this.closingPhase(), now - this.since, this.phase === 'waiting' ? 0 : 1)
     this.phase = next
     this.since = now
     if (isReopened) this.onOpen?.({ phase: next, since: now })

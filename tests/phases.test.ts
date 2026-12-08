@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { PhaseTracker, isPythonArgs } from '../hooks/telemetry/phases'
+import { PhaseTracker, isPythonArgs, isWriteArgs } from '../hooks/telemetry/phases'
 import type { Phase } from '../hooks/telemetry/stats'
 
 /** Un tracker que apunta cada fase cerrada: [fase, ms, llamadas]. */
@@ -76,4 +76,24 @@ test('con el JSON de un Bash a medias, se reconoce Python por el texto', async (
   t.onChunk({ kind: 'input', json: '{"command":"python3 - <<' }, 100)
   t.finish(500) // el stream se cortó: el JSON nunca cerró
   expect(closed).toEqual([['waiting', 0, 0], ['pythonWrite', 500, 1]])
+})
+
+test('los argumentos de un Bash que escribe ficheros son escribir (fileWrite); Python gana', async () => {
+  const { t, closed } = track()
+  t.onChunk({ kind: 'tool', name: 'Bash' }, 0)
+  t.onChunk({ kind: 'input', json: '{"command":"cat > a.md <<\'EOF\'\\nhola\\nEOF"}' }, 500)
+  t.onChunk({ kind: 'tool', name: 'Bash' }, 1_000)
+  t.onChunk({ kind: 'input', json: '{"command":"python3 gen.py > out.txt"}' }, 1_100)
+  t.onChunk({ kind: 'tool', name: 'Bash' }, 2_000)
+  t.onChunk({ kind: 'input', json: '{"command":"ls 2>&1 > /dev/null"}' }, 2_100)
+  t.finish(3_000)
+  expect(closed).toEqual([['waiting', 0, 0], ['fileWrite', 1_000, 1], ['pythonWrite', 1_000, 1], ['toolArgs', 1_000, 1]])
+})
+
+test('con el JSON a medias, escribir se reconoce por el texto', async () => {
+  expect(isWriteArgs('{"command":"cat > f <<')).toBe(true)
+  expect(isWriteArgs('{"command":"rm -rf di')).toBe(true)
+  expect(isWriteArgs('{"command":"ls 2>&1 | gre')).toBe(false)
+  expect(isWriteArgs('{"command":"grep x f > /dev/null && ech')).toBe(false)
+  expect(isWriteArgs('{"command":"python3 - > out <<')).toBe(false)
 })

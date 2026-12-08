@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import { fitName } from '../hooks/ui/pane'
 import type { Engine } from 'claude-code/testing'
 
 const ROOT = '/home/u/repos/app'
@@ -154,4 +155,28 @@ test('al arrancar se borra la línea de estado que dejara una versión anterior'
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   expect(statuses).toEqual([undefined])
 
+})
+
+test('fitName corta con «…» al ancho que queda, nunca por debajo del mínimo, y no corta si cabe', async () => {
+  expect(fitName('Builder', 20)).toBe('Builder')
+  expect(fitName('Builder', 7)).toBe('Builder')
+  expect(fitName('Review the whole diff', 10)).toBe('Review th…')
+  expect(fitName('Review the whole diff', 2)).toBe('Revie…') // MIN_NAME = 6
+  expect([...fitName('🤖🤖🤖🤖🤖🤖🤖🤖', 7)].length).toBe(7)
+})
+
+test('en un panel estrecho, un nombre largo queda en una línea terminada en «…»', async ($, on) => {
+  on('session.cwd', () => ({ value: ROOT }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', () => ({
+    value: [{ id: 'a1', cwd: ROOT, status: 'running', type: 'general-purpose', description: 'Review the whole diff of the collapsible agents feature' }],
+  }) as never)
+  await $.command.run(run)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 50 } })
+  const name = (await ui.findAll({ type: 'Text', text: /^Review/ }))[0]?.text ?? ''
+  await ui.unmount()
+  expect(name.endsWith('…')).toBe(true)
+  expect(name).not.toContain('\n')
+  // Rama, flecha, punto, icono, tiempo y modelo caben al lado en las 50 columnas.
+  expect([...name].length).toBeLessThanOrEqual(50 - 4 - 2 - 2 - 3 - 8 - 6 - 9)
 })

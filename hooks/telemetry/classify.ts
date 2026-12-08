@@ -10,8 +10,10 @@ export type Classified = { category: CategoryId; sub: string }
 
 /** Ni cuentan ni deciden: `cd x && pnpm test` es tests. */
 const NOISE = new Set(['cd', 'export', 'echo', 'sleep', 'true', 'set', 'source', '.', 'printf'])
-/** Comandos que escriben o borran ficheros: un segmento con ellos nunca es solo lectura. */
-const WRITES = new Set(['tee', 'xargs', 'sponge', 'dd', 'cp', 'mv', 'rm'])
+/** Comandos que crean, cambian, mueven o borran ficheros: siempre escriben. */
+const FILE_WRITERS = new Set(['mkdir', 'rmdir', 'cp', 'mv', 'rm', 'touch', 'ln', 'chmod', 'chown', 'install', 'sponge', 'truncate'])
+/** Opciones de xargs que llevan un valor aparte (`-n 1`, `-I {}`). */
+const XARGS_VALUE_FLAGS = new Set(['-n', '-I', '-L', '-P', '-d', '-E', '-s', '-a'])
 /** Opciones de python que llevan un valor aparte (`-W ignore`, `-X dev`). */
 const PYTHON_VALUE_FLAGS = new Set(['-W', '-X', '--check-hash-based-pycs'])
 
@@ -22,10 +24,20 @@ export function isPythonCommand(command: string): boolean {
   return segments(command).some(s => classifyTokens(unwrap(s))?.category === 'python')
 }
 
+/** Un segmento ya sin envoltorios. Si lee, no hace nada o es «otro» pero redirige a un fichero, escribe. */
 function classifyTokens(t: string[]): Classified | undefined {
   if (t.length === 0) return undefined
   const [head = '', ...rest] = t
   const name = base(head)
+  const found = classifyCommand(name, rest)
+  // `echo x > f`, `cat > f <<'EOF'`, `grep x f > out`; lo que tiene su propia categoría la conserva.
+  if ((found === undefined || found.category === 'read' || found.category === 'other') && writesFile(rest)) return writing(name)
+  return found
+}
+
+const writing = (sub: string): Classified => ({ category: 'writing', sub })
+
+function classifyCommand(name: string, rest: string[]): Classified | undefined {
   if (NOISE.has(name)) return undefined
   if (name === 'check.sh') return { category: 'gate', sub: rest.includes('--fast') ? 'check.sh --fast' : 'check.sh (full)' }
   if ((name === 'cargo' || name === 'go') && rest[0] === 'test') return { category: 'tests', sub: `${name} test` }
@@ -34,10 +46,15 @@ function classifyTokens(t: string[]): Classified | undefined {
     return { category: 'python', sub: pythonSub(rest) }
   }
   if (RUNNERS.has(name)) return classifyRunner(name, rest)
-  if (WRITES.has(name)) return { category: 'other', sub: name }
+  if (FILE_WRITERS.has(name)) return writing(name)
+  if (name === 'xargs') return classifyXargs(rest)
+  // `tee f` escribe (`tee /dev/null` no); `dd of=f` también; `perl -i` cambia ficheros en su sitio.
+  if (name === 'tee') return rest.some(r => !r.startsWith('-') && r !== '/dev/null') ? writing(name) : { category: 'other', sub: name }
+  if (name === 'dd') return rest.some(r => r.startsWith('of=') && r !== 'of=/dev/null') ? writing(name) : { category: 'other', sub: name }
+  if (name === 'perl' && rest.some(r => /^-[A-Za-z]*i/.test(r))) return writing(name)
   if (isReadOnly(name, rest)) return { category: 'read', sub: name }
-  // Un comando de lectura que aquí escribe (`find -delete`, `uniq a > b`) es otra cosa.
-  if (READ.commands?.includes(name) || name === 'sed' || name === 'awk') return { category: 'other', sub: name }
+  // Un comando de lectura que aquí escribe (`find -delete`, `sed -i`, `sort -o`) escribe; si hace otra cosa (`awk` con `system(`), es otro.
+  if (READ.commands?.includes(name) || name === 'sed' || name === 'awk') return { category: editsFiles(name, rest) ? 'writing' : 'other', sub: name }
   // `test` / `[` sin gestor de paquetes es el builtin de la shell (`test -f x`), no los tests.
   if (name === 'test' || name === '[') return undefined
   return classifyName(name, rest)
@@ -77,8 +94,31 @@ function isReadOnly(name: string, rest: string[]): boolean {
   return READ.commands?.includes(name) ?? false
 }
 
-/** Un programa de awk que escribe: redirige (`>`), lanza comandos (`system(`) o manda a una tubería (`print |`). */
+/** Un programa de awk que no solo lee: redirige (`>`), lanza comandos (`system(`) o manda a una tubería (`print |`). */
 const AWK_WRITES = /[>]|system\s*\(|printf?\b[^;{}]*\|/
+
+/**
+ * Si un comando de lectura (o sed/awk) que no solo lee escribe ficheros: `sed -i` o `w`, `awk -i inplace`
+ * o con `>` en su programa, `find -delete`/`-fprint`/`-fls`/`-exec rm`, `sort -o`, `uniq in out`.
+ */
+function editsFiles(name: string, rest: string[]): boolean {
+  if (name === 'sed') return rest.some(r => r.startsWith('-i') || r.startsWith('--in-place')) || sedWrites(rest)
+  if (name === 'awk') return rest.some(r => r.startsWith('-i')) || rest.some(r => /[>]/.test(unquote(r)))
+  if (name === 'find') {
+    return rest.some((r, i) => r === '-delete' || r.startsWith('-fprint') || r === '-fls'
+      || ((r.startsWith('-exec') || r.startsWith('-ok')) && FILE_WRITERS.has(base(rest[i + 1] ?? ''))))
+  }
+  if (name === 'sort') return rest.some(r => r === '-o' || r.startsWith('--output'))
+  if (name === 'uniq') return rest.filter(r => !r.startsWith('-')).length >= 2
+  return false
+}
+
+/** `xargs rm` escribe; `xargs <otro>` es lo que sea ese comando, si se reconoce; si no, otro. */
+function classifyXargs(rest: string[]): Classified {
+  let i = 0
+  while (i < rest.length && (rest[i] ?? '').startsWith('-')) i += XARGS_VALUE_FLAGS.has(rest[i] ?? '') ? 2 : 1
+  return classifyTokens(rest.slice(i)) ?? { category: 'other', sub: 'xargs' }
+}
 
 /** Un script de sed con el comando `w`/`W` (o el flag `w` de `s///w f`): escribe un fichero. */
 function sedWrites(rest: string[]): boolean {

@@ -80,6 +80,10 @@ const TABLE: readonly CategorySpec[] = [
   { id: 'git', label: '🌿 Git', commands: ['git', 'git-cleanup.sh'] },
   // Python: generar el script (fase del modelo) más ejecutarlo (Bash); el clasificador lo reconoce aparte.
   { id: 'python', label: '🐍 Python' },
+  // Escribir: todo lo que cambia ficheros en tu ordenador. Las herramientas (Edit, Write…) y los Bash
+  // que crean, cambian, mueven o borran ficheros (`rm`, `cp`, `cat > f`, `sed -i`…) suman en la misma
+  // línea; qué Bash escribe lo decide el clasificador. Por encima de leer y de otros: `cat f | tee out` escribe.
+  { id: 'writing', label: '📝 Writing', tools: t => WRITE_TOOLS.has(t) },
   // Leer y buscar: las herramientas y los Bash que solo leen suman en la misma línea.
   // Los filtros (sort, uniq, cut, jq, tr…) también leen: `grep x f | sort | uniq -c` sigue siendo lectura.
   {
@@ -88,7 +92,6 @@ const TABLE: readonly CategorySpec[] = [
     tools: t => ['Read', 'Grep', 'Glob', 'LS', 'NotebookRead'].includes(t),
   },
   { id: 'other', label: '🔧 Other' },
-  { id: 'writing', label: '📝 Writing', tools: t => WRITE_TOOLS.has(t) },
   { id: 'web', label: '🌐 Web', tools: t => t === 'WebFetch' || t === 'WebSearch' || t === 'web-fetch' },
   { id: 'skills', label: '🧩 Skills/MCP', tools: t => t === 'Skill' || t.startsWith('mcp__') },
   { id: 'otherTools', label: '🔧 Other tools' },

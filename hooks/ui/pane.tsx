@@ -42,6 +42,17 @@ function splitIcon(label: string): [string, string] {
   return cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : ['', label]
 }
 const PCT_W = 6
+/** Ancho que se supone si la superficie no dice el del panel. */
+const DEFAULT_COLUMNS = 56
+/** Como mínimo se ven estos caracteres del nombre, aunque el panel sea muy estrecho. */
+const MIN_NAME = 6
+
+/** Recorta un nombre a `room` caracteres con «…» al final; nunca a menos de MIN_NAME. */
+export function fitName(name: string, room: number): string {
+  const chars = [...name]
+  const max = Math.max(MIN_NAME, room)
+  return chars.length <= max ? name : `${chars.slice(0, max - 1).join('')}…`
+}
 const BAR_W = 9
 
 const MODEL_COLOR: [RegExp, string][] = [
@@ -62,6 +73,9 @@ function agentColor(l: TreeLine): string | undefined {
 export async function renderPane($: EngineInterface, e: RenderInput, v: TelemetryView) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const collapsed = new Set(await read($, collapsedAtom))
+  // El ancho del cuerpo del panel; en una superficie que no lo da, uno de panel estrecho.
+  const props = e.props as { bodyColumns?: unknown }
+  const columns = typeof props.bodyColumns === 'number' ? props.bodyColumns : DEFAULT_COLUMNS
 
   // Columnas de ancho fijo a la derecha: el motor alinea, sea cual sea el ancho de los emojis.
   const cells = (time: string, pct: string, barText: string, o: { bold?: boolean; dim?: boolean; barColor?: string }) => [
@@ -76,19 +90,32 @@ export async function renderPane($: EngineInterface, e: RenderInput, v: Telemetr
     </Box>,
   ]
 
-  /** Nombre, detalle y lo que lleva esperando: la parte de la fila que se corta si no cabe. */
-  const nameText = (l: TreeLine, name: string, o: { isAgent: boolean; isDone: boolean }) => (
-    <Text wrap="truncate-end">
-      {o.isAgent ? (
-        <Text bold dimColor={o.isDone} color={agentColor(l)}>{name}</Text>
-      ) : (
+  /**
+   * Nombre, detalle y lo que lleva esperando: la parte de la fila que se corta si no cabe. En un
+   * agente no se muestra el tipo (sobrecarga), y el nombre se recorta a mano con «…» al ancho que
+   * queda: dentro de un botón el recorte del motor no actúa y la fila pasaría a dos líneas.
+   */
+  const nameText = (l: TreeLine, name: string, o: { isAgent: boolean; isDone: boolean }) => {
+    const waitText =
+      l.status === 'asking' ? `  Waiting for you ${clock(l.askingMs ?? 0)}` : l.status === 'queued' ? `  Queued (lock) ${clock(l.queuedMs ?? 0)}` : ''
+    const waitColor = l.status === 'asking' ? statusColor('asking') : statusColor('queued')
+    if (o.isAgent) {
+      const room = columns - [...l.branch].length - TOGGLE_W - 2 - ICON_W - TIME_W - PCT_W - BAR_W - waitText.length
+      return (
+        <Text wrap="truncate-end">
+          <Text bold dimColor={o.isDone} color={agentColor(l)}>{fitName(name, room)}</Text>
+          {waitText ? <Text color={waitColor}>{waitText}</Text> : null}
+        </Text>
+      )
+    }
+    return (
+      <Text wrap="truncate-end">
         <Text>{name}</Text>
-      )}
-      {l.detail ? <Text dimColor>{`  ${l.detail}`}</Text> : null}
-      {l.status === 'asking' ? <Text color={statusColor('asking')}>{`  Waiting for you ${clock(l.askingMs ?? 0)}`}</Text> : null}
-      {l.status === 'queued' ? <Text color={statusColor('queued')}>{`  Queued (lock) ${clock(l.queuedMs ?? 0)}`}</Text> : null}
-    </Text>
-  )
+        {l.detail ? <Text dimColor>{`  ${l.detail}`}</Text> : null}
+        {waitText ? <Text color={waitColor}>{waitText}</Text> : null}
+      </Text>
+    )
+  }
 
   const branch = (l: TreeLine) => (
     <Box flexShrink={0}>
@@ -176,19 +203,21 @@ export async function renderPane($: EngineInterface, e: RenderInput, v: Telemetr
   const shown = legendOf(v.lines)
   return (
     <Box flexDirection="column" paddingTop={1}>
+      {/* La leyenda va arriba, fija: abajo se movía cada vez que el árbol crecía o se plegaba. */}
+      {shown.length > 0 ? (
+        <Box borderStyle="round" borderDimColor paddingX={1} alignSelf="flex-start">
+          <Text dimColor>
+            {shown.map(([status, word], i) => (
+              <Text key={status}>
+                {i > 0 ? '  ' : ''}
+                <Text color={statusColor(status)}>●</Text> {word}
+              </Text>
+            ))}
+          </Text>
+        </Box>
+      ) : null}
       {v.lines.length === 0 && <Text dimColor>No timings yet.</Text>}
       {visibleLines(v.lines, collapsed).map(row)}
-      {shown.length > 0 ? <Text> </Text> : null}
-      {shown.length > 0 ? (
-        <Text dimColor>
-          {shown.map(([status, word], i) => (
-            <Text key={status}>
-              {i > 0 ? '  ' : ''}
-              <Text color={statusColor(status)}>●</Text> {word}
-            </Text>
-          ))}
-        </Text>
-      ) : null}
     </Box>
   )
 }

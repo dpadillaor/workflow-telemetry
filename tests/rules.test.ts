@@ -145,15 +145,15 @@ test('los comandos que solo leen o buscan van a Read/search', async () => {
     ['cat a.ts', 'read', 'cat'],
     ['rg -n foo src | head -20', 'read', 'rg'],
     ["sed -n '1,5p' f", 'read', 'sed'],
-    ["sed -i 's/a/b/' f", 'other', 'sed'],
-    ["sed -n -i 's/a/b/p' f", 'other', 'sed'],
+    ["sed -i 's/a/b/' f", 'writing', 'sed'],
+    ["sed -n -i 's/a/b/p' f", 'writing', 'sed'],
     ["awk '{print $1}' f", 'read', 'awk'],
-    ["awk '{print $1}' f > out.txt", 'other', 'awk'],
+    ["awk '{print $1}' f > out.txt", 'writing', 'awk'],
     ['grep -r x . 2>/dev/null', 'read', 'grep'],
-    ['find . -name "*.tmp" -delete', 'other', 'find'],
+    ['find . -name "*.tmp" -delete', 'writing', 'find'],
     ['grep x && pnpm test', 'tests', 'pnpm test'],
-    ["cat <<'EOF' > f\nhola\nEOF", 'other', 'cat'],
-    ['cat a >> b', 'other', 'cat'],
+    ["cat <<'EOF' > f\nhola\nEOF", 'writing', 'cat'],
+    ['cat a >> b', 'writing', 'cat'],
   ]
   for (const [cmd, category, sub] of cases) {
     expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
@@ -163,25 +163,25 @@ test('los comandos que solo leen o buscan van a Read/search', async () => {
 
 test('lectura solo si todo el comando lee: tuberías y opciones que escriben van a other', async () => {
   const cases: [string, string, string][] = [
-    ['cat f | tee out', 'other', 'tee'],
-    ['grep -l x src | xargs rm', 'other', 'xargs'],
-    ['ls -la | sort | uniq > out', 'other', 'uniq'], // sort es un filtro que lee; uniq escribe en out
+    ['cat f | tee out', 'writing', 'tee'],
+    ['grep -l x src | xargs rm', 'writing', 'rm'],
+    ['ls -la | sort | uniq > out', 'writing', 'uniq'], // sort es un filtro que lee; uniq escribe en out
     ['rg foo src | head -5', 'read', 'rg'],
     ['cd src && ls', 'read', 'ls'],
     ['grep x && pnpm test', 'tests', 'pnpm test'],
     ['grep x f > /dev/null && pnpm db:migrate', 'db', 'pnpm db:migrate'],
-    ['ls &> f', 'other', 'ls'],
-    ['ls &>> f', 'other', 'ls'],
+    ['ls &> f', 'writing', 'ls'],
+    ['ls &>> f', 'writing', 'ls'],
     ['ls 2>&1', 'read', 'ls'],
-    ["awk -i inplace '{print}' f", 'other', 'awk'],
-    ["awk '{print > \"out\"}' f", 'other', 'awk'],
+    ["awk -i inplace '{print}' f", 'writing', 'awk'],
+    ["awk '{print > \"out\"}' f", 'writing', 'awk'],
     ["awk '{system(\"rm \" $1)}' f", 'other', 'awk'],
     ["awk '{print | \"sort\"}' f", 'other', 'awk'],
-    ["sed -n 'w out' f", 'other', 'sed'],
-    ["sed -n 's/a/b/w out' f", 'other', 'sed'],
+    ["sed -n 'w out' f", 'writing', 'sed'],
+    ["sed -n 's/a/b/w out' f", 'writing', 'sed'],
     ["sed -n '/where/p' f", 'read', 'sed'],
-    ['find . -name x -fprint out', 'other', 'find'],
-    ['find . -fls out', 'other', 'find'],
+    ['find . -name x -fprint out', 'writing', 'find'],
+    ['find . -fls out', 'writing', 'find'],
     ['find . -name "*.ts"', 'read', 'find'],
   ]
   for (const [cmd, category, sub] of cases) {
@@ -195,12 +195,56 @@ test('los filtros (sort, uniq, cut, jq, tr…) no rompen la lectura', async () =
     ['grep x f | sort | uniq -c', 'read', 'grep'],
     ['rg -o "id: \\d+" src | cut -d: -f2 | sort -n | head', 'read', 'rg'],
     ['cat a.json | jq .name | tr a-z A-Z', 'read', 'cat'],
-    ['sort -o out f', 'other', 'sort'],
-    ['uniq a b', 'other', 'uniq'],
+    ['sort -o out f', 'writing', 'sort'],
+    ['uniq a b', 'writing', 'uniq'],
     // Límite: un `>` en un programa de awk cuenta como escritura aunque sea una comparación.
-    ["awk '$1 > 5' f", 'other', 'awk'],
+    ["awk '$1 > 5' f", 'writing', 'awk'],
   ]
   for (const [cmd, category, sub] of cases) {
     expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
   }
+})
+
+test('todo lo que cambia ficheros es escribir, salvo lo que ya tiene su categoría', async () => {
+  const cases: [string, string, string][] = [
+    ["cat > f <<'EOF'\nhola\nEOF", 'writing', 'cat'],
+    ['echo x > f', 'writing', 'echo'],
+    ['printf "%s" x >> log.txt', 'writing', 'printf'],
+    ['grep x f > out.txt', 'writing', 'grep'],
+    ['echo x > /dev/null', 'other', 'echo'],
+    ['cat f | tee /dev/null', 'other', 'tee'],
+    ['mkdir -p a/b', 'writing', 'mkdir'],
+    ['rm -rf dist', 'writing', 'rm'],
+    ['cp a b', 'writing', 'cp'],
+    ['mv a b', 'writing', 'mv'],
+    ['touch f', 'writing', 'touch'],
+    ['ln -s a b', 'writing', 'ln'],
+    ['chmod +x s.sh', 'writing', 'chmod'],
+    ['chown u f', 'writing', 'chown'],
+    ['install -m 755 a /usr/local/bin/a', 'writing', 'install'],
+    ['rmdir x', 'writing', 'rmdir'],
+    ['truncate -s 0 log', 'writing', 'truncate'],
+    ['dd if=/dev/zero of=img bs=1M count=1', 'writing', 'dd'],
+    ['dd if=a', 'other', 'dd'],
+    ["perl -pi -e 's/a/b/' f", 'writing', 'perl'],
+    ['jq . a.json | sponge a.json', 'writing', 'sponge'],
+    ['find . -name "*.tmp" -exec rm {} +', 'writing', 'find'],
+    ['find . -exec grep x {} +', 'other', 'find'],
+    ['ls | xargs mv -t dst', 'writing', 'mv'],
+    ['echo a | xargs -n 1 grep x', 'read', 'grep'],
+    ['ls | xargs -I {} foo {}', 'other', 'foo'],
+    // Lo que tiene su línea la conserva aunque escriba; la prioridad decide entre segmentos.
+    ['rm -rf x && scripts/check.sh', 'gate', 'check.sh (full)'],
+    ["cat > f <<'EOF'\nhola\nEOF\npnpm test", 'tests', 'pnpm test'],
+    ['cp a b && git add .', 'git', 'git add'],
+    ['pnpm vitest run > out.txt', 'tests', 'pnpm vitest'],
+    ['python3 gen.py > out.txt', 'python', 'gen.py'],
+    ['git log > log.txt', 'git', 'git log'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
+  // El semáforo no cambia: escribir no toma lock.
+  expect(lockGroupOf('rm -rf dist && cp a b')).toBeUndefined()
+  expect(lockGroupOf("cat > f <<'EOF'\nx\nEOF\nscripts/check.sh")).toBe('quality-and-db')
 })
