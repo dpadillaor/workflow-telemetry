@@ -126,9 +126,21 @@ test('clasificar y buscar el lock solo leen el principio: 8.000 tuberías cuesta
 
 test('un heredoc que el corte deja abierto se quita: su cuerpo no son comandos', async () => {
   const body = 'rm -rf x\n'.repeat(1_000)
-  const head = commandHead(`cat > a.txt <<'EOF'\n${body}EOF\ngit status`)
+  // Cerrado aunque pase del corte: se quita entero y lo que sigue se lee.
+  expect(commandHead(`cat > a.txt <<'EOF'\n${body}EOF\ngit status`)).toBe("cat > a.txt <<'EOF'\ngit status")
+  // Sin cerrar dentro del corte (el comando sigue más allá): su cuerpo no son comandos.
+  const head = commandHead(`cat > a.txt <<'EOF'\n${body}${body}`)
   expect(head).toBe("cat > a.txt <<'EOF'")
   // Uno cerrado antes del corte se quita como siempre y lo que sigue se lee.
   const closed = commandHead(`cat > a <<EOF\nhola\nEOF\ngit status\n${'echo y\n'.repeat(2_000)}`)
   expect(closed.startsWith('cat > a <<EOF\ngit status\necho y')).toBe(true)
+})
+
+test('lo que va detrás de un heredoc largo no se pierde en el corte: conserva su categoría y su lock', async () => {
+  const body = 'x'.repeat(13_000)
+  const install = `cat > big.txt <<'EOF'\n${body}\nEOF\npnpm install`
+  expect(lockGroupOf(install, lockGroups())).toBe('deps')
+  const test = `cat > big.txt <<'EOF'\n${body}\nEOF\npnpm test`
+  expect(classifyBash(test).category).toBe('tests')
+  expect(commandHead(test).length).toBeLessThanOrEqual(COMMAND_HEAD_MAX)
 })

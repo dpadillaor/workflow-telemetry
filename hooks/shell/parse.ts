@@ -24,8 +24,10 @@ export const COMMAND_HEAD_MAX = 8_000
  */
 export function commandHead(command: string): string {
   if (command.length <= COMMAND_HEAD_MAX) return command
-  // Los heredocs cerrados se quitan y se marcan (\0) para no confundirlos con uno abierto.
-  const head = command.slice(0, COMMAND_HEAD_MAX).replace(HEREDOC, (_m, open: string, _w: string, rest: string) => `${open}${rest}\0`)
+  // Los heredocs cerrados se quitan del comando ENTERO antes de cortar (es lineal), y se marcan (\0)
+  // para no confundirlos con uno abierto: así lo que va detrás de un heredoc largo (`cat > f <<EOF
+  // …13k… EOF && pnpm install`) sigue dentro del corte y no pierde su categoría ni su lock.
+  const head = command.replace(HEREDOC, (_m, open: string, _w: string, rest: string) => `${open}${rest}\0`).slice(0, COMMAND_HEAD_MAX)
   const unclosed = /<<-?\s*['"]?\w+['"]?[^\n\0]*\n/.exec(head)
   return (unclosed ? head.slice(0, unclosed.index + unclosed[0].length - 1) : head).replaceAll('\0', '')
 }
