@@ -322,6 +322,12 @@ export const register: Register = (on, options) => {
     return r
   })
 
+  // Un permiso denegado (por la persona, una regla o el clasificador): cierre exacto de su diálogo.
+  on('classic.PermissionDenied', async ($, e, next) => {
+    if (endPermissionAsk(ctx, e.agent_id, performance.now(), e.tool_name)) refresh($, ctx, true)
+    return next(e)
+  })
+
   // Herramientas: tiempo de ejecución real (tras el permiso) y semáforo.
   on('tool.run', async ($, e, next) => {
     const loop: LoopStats = loopOf(ctx.stats, e.agentId)

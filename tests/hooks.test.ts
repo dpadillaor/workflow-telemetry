@@ -327,3 +327,15 @@ test('un permiso denegado cierra la pausa en el paso siguiente o al acabar el tu
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't1', reason: 'aborted' })
   expect(await paneText($, /Waiting for you \d/)).toBeUndefined()
 })
+
+test('un PermissionDenied cierra justo el diálogo de esa herramienta', async ($, on) => {
+  permissionRig(on)
+  on('classic.PermissionDenied', () => ({}))
+  await $.turn.start({ text: 'hola', turnId: 't1' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } })
+  await $.classic.PermissionRequest({ tool_name: 'Edit', tool_input: { file_path: `${ROOT}/a` } })
+  await $.classic.PermissionDenied({ tool_name: 'Bash', tool_input: { command: 'rm x' }, tool_use_id: 'u1', reason: 'no' })
+  expect(await paneText($, /Waiting for you \d/)).toBeDefined()
+  await $.classic.PermissionDenied({ tool_name: 'Edit', tool_input: { file_path: `${ROOT}/a` }, tool_use_id: 'u2', reason: 'no' })
+  expect(await paneText($, /Waiting for you \d/)).toBeUndefined()
+})

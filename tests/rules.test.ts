@@ -159,3 +159,32 @@ test('los comandos que solo leen o buscan van a Read/search', async () => {
   }
   expect(lockGroupOf('cat scripts/check.sh')).toBeUndefined()
 })
+
+test('lectura solo si todo el comando lee: tuberías y opciones que escriben van a other', async () => {
+  const cases: [string, string, string][] = [
+    ['cat f | tee out', 'other', 'tee'],
+    ['grep -l x src | xargs rm', 'other', 'xargs'],
+    ['ls -la | sort | uniq > out', 'other', 'sort'],
+    ['rg foo src | head -5', 'read', 'rg'],
+    ['cd src && ls', 'read', 'ls'],
+    ['grep x && pnpm test', 'tests', 'pnpm test'],
+    ['grep x f > /dev/null && pnpm db:migrate', 'db', 'pnpm db:migrate'],
+    ['ls &> f', 'other', 'ls'],
+    ['ls &>> f', 'other', 'ls'],
+    ['ls 2>&1', 'read', 'ls'],
+    ["awk -i inplace '{print}' f", 'other', 'awk'],
+    ["awk '{print > \"out\"}' f", 'other', 'awk'],
+    ["awk '{system(\"rm \" $1)}' f", 'other', 'awk'],
+    ["awk '{print | \"sort\"}' f", 'other', 'awk'],
+    ["sed -n 'w out' f", 'other', 'sed'],
+    ["sed -n 's/a/b/w out' f", 'other', 'sed'],
+    ["sed -n '/where/p' f", 'read', 'sed'],
+    ['find . -name x -fprint out', 'other', 'find'],
+    ['find . -fls out', 'other', 'find'],
+    ['find . -name "*.ts"', 'read', 'find'],
+  ]
+  for (const [cmd, category, sub] of cases) {
+    expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+  }
+  expect(lockGroupOf('grep x f > /dev/null && pnpm db:migrate')).toBe('quality-and-db')
+})

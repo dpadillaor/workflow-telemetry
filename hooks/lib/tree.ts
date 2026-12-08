@@ -9,7 +9,7 @@ import type { Bucket, LoopStats, Stats } from './stats'
 
 /** Herramientas que no son Bash, agrupadas por para qué sirven. */
 const TOOL_GROUPS: [string, (t: string) => boolean][] = [
-  ['📖 Read/search', t => ['Read', 'Grep', 'Glob', 'LS', 'NotebookRead'].includes(t)],
+  [CATEGORY_LABEL.read, t => ['Read', 'Grep', 'Glob', 'LS', 'NotebookRead'].includes(t)],
   ['📝 Writing', t => WRITE_TOOLS.has(t)],
   ['🌐 Web', t => ['WebFetch', 'WebSearch'].includes(t) || t === 'web-fetch'],
   ['🧩 Skills/MCP', t => t === 'Skill' || t.startsWith('mcp__')],

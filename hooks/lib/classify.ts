@@ -47,6 +47,8 @@ const TESTS = new Set(['vitest', 'jest', 'pytest', 'test', 'playwright', 'e2e', 
 const DB = new Set(['prisma', 'db:generate', 'db:migrate', 'db:migrate:check', 'db:reset', 'db:push', 'db:seed'])
 /** Comandos que solo leen o buscan (como las herramientas Read/Grep/Glob). `sed` y `awk` aparte. */
 const READ = new Set(['cat', 'head', 'tail', 'less', 'grep', 'rg', 'find', 'fd', 'ls', 'tree', 'wc', 'stat', 'file', 'du'])
+/** Comandos que escriben o borran ficheros: un segmento con ellos nunca es solo lectura. */
+const WRITES = new Set(['tee', 'xargs', 'sponge', 'dd', 'cp', 'mv', 'rm'])
 const BUILD = new Set(['docker', 'docker-compose', 'build', 'tsup', 'vite', 'webpack', 'make'])
 const INSTALL = new Set(['install', 'i', 'add', 'ci', 'remove', 'update', 'up'])
 
@@ -178,6 +180,7 @@ function classifyTokens(t: string[]): Classified | undefined {
     return { category: 'python', sub: pythonSub(rest) }
   }
   if (RUNNERS.has(name)) return classifyRunner(name, rest)
+  if (WRITES.has(name)) return { category: 'other', sub: name }
   if (isReadOnly(name, rest)) return { category: 'read', sub: name }
   // `test` / `[` sin gestor de paquetes es el builtin de la shell (`test -f x`), no los tests.
   if (name === 'test' || name === '[') return undefined
@@ -209,16 +212,30 @@ function pythonSub(rest: string[]): string {
  * redirigir la salida a un fichero (`cat <<'EOF' > f` escribe) ni `find -delete` / `-exec`.
  */
 function isReadOnly(name: string, rest: string[]): boolean {
-  const isSed = name === 'sed' && rest.includes('-n') && !rest.some(r => r.startsWith('-i') || r.startsWith('--in-place'))
-  if (!READ.has(name) && !isSed && name !== 'awk') return false
-  if (name === 'find' && rest.some(r => r === '-delete' || r.startsWith('-exec') || r.startsWith('-ok'))) return false
-  return !writesFile(rest)
+  if (writesFile(rest)) return false
+  if (name === 'sed') return rest.includes('-n') && !rest.some(r => r.startsWith('-i') || r.startsWith('--in-place')) && !sedWrites(rest)
+  if (name === 'awk') return !rest.some(r => r.startsWith('-i')) && !rest.some(r => AWK_WRITES.test(unquote(r)))
+  // `find -delete`, `-exec`/`-execdir`, `-ok` y los que escriben en un fichero (`-fprint`, `-fprintf`, `-fls`).
+  if (name === 'find') return !rest.some(r => r === '-delete' || r.startsWith('-exec') || r.startsWith('-ok') || r.startsWith('-fprint') || r === '-fls')
+  return READ.has(name)
 }
 
-/** Redirige la salida normal (`>`, `>>`, `1>`) a un fichero que no es /dev/null. */
+/** Un programa de awk que escribe: redirige (`>`), lanza comandos (`system(`) o manda a una tubería (`print |`). */
+const AWK_WRITES = /[>]|system\s*\(|printf?\b[^;{}]*\|/
+
+/** Un script de sed con el comando `w`/`W` (o el flag `w` de `s///w f`): escribe un fichero. */
+function sedWrites(rest: string[]): boolean {
+  return rest.some(r => !r.startsWith('-') && /(^|[^A-Za-z])[wW]\s+\S/.test(unquote(r)))
+}
+
+function unquote(t: string): string {
+  return /^(["']).*\1$/s.test(t) ? t.slice(1, -1) : t
+}
+
+/** Redirige la salida normal (`>`, `>>`, `1>`, `&>`, `&>>`) a un fichero que no es /dev/null. */
 function writesFile(rest: string[]): boolean {
   return rest.some((r, i) => {
-    const m = r.match(/^1?>>?(.*)$/)
+    const m = r.match(/^[1&]?>>?(.*)$/)
     if (!m) return false
     const target = m[1] || rest[i + 1] || ''
     return !target.startsWith('&') && target !== '/dev/null'
@@ -256,5 +273,8 @@ export function classifyBash(command: string): Classified {
     .map(s => classifyTokens(unwrap(s)))
     .filter((c): c is Classified => c !== undefined)
   if (found.length === 0) return { category: 'other', sub: base(unwrap(command)[0] ?? 'bash') }
+  // Lectura solo si todo lo que hace es leer (o ruido: cd, echo…): `cat f | tee out` escribe.
+  const other = found.find(c => c.category === 'other')
+  if (other && found.every(c => c.category === 'read' || c.category === 'other')) return other
   return found.sort((a, b) => PRIORITY.indexOf(a.category) - PRIORITY.indexOf(b.category))[0] ?? { category: 'other', sub: 'bash' }
 }
