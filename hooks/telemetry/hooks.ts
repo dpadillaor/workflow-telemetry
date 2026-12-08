@@ -80,12 +80,19 @@ function endPermissionAsk(t: Telemetry, agentId: string | undefined, now: number
 /** Padre, estado, tipo y descripción de cada subagente que ya contamos, según el engine. */
 async function syncAgents($: EngineInterface, t: Telemetry): Promise<void> {
   const agents = await $.agent.list()
-  if (!agents.some(a => t.stats.loops.has(a.id))) return
+  if (agents.length === 0) return
   // La carpeta del arranque: la actual puede seguir un `cd` de main y marcaría a todos.
   const sessionCwd = t.startCwd ?? (await $.session.cwd().catch(() => undefined))
+  const now = performance.now()
   for (const a of agents) {
-    const l = t.stats.loops.get(a.id)
-    if (!l) continue
+    let l = t.stats.loops.get(a.id)
+    if (!l) {
+      // Uno que ya trabajaba antes de una recarga (o de un /clear): se adopta al momento y se
+      // cronometra desde ahora; lo anterior se perdió con la memoria del mod. Los terminados no.
+      if (a.id === MAIN || STATUS[a.status] !== 'running') continue
+      l = loopOf(t.stats, a.id, now)
+      l.turnStartedAt = now
+    }
     // Worktree: solo por su carpeta de trabajo; el engine da la suya propia (un worktree) o la de la sesión.
     if (sessionCwd && a.cwd && a.cwd !== sessionCwd) l.isWorktree = true
     l.parentId = a.parentId ?? l.parentId

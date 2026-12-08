@@ -214,6 +214,24 @@ test('un subagente es worktree por su carpeta de trabajo, no por los ficheros qu
   expect(await kind()).toBe('leer  Explore · wt')
 })
 
+test('tras una recarga, un subagente que ya trabajaba aparece al momento; uno terminado no', async ($, on) => {
+  on('session.cwd', () => ({ value: ROOT }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', () => ({
+    value: [
+      { id: 'a1', cwd: ROOT, status: 'running', type: 'general-purpose', description: 'Perf review' },
+      { id: 'a2', cwd: ROOT, status: 'completed', type: 'Explore', description: 'Old search' },
+    ],
+  }) as never)
+
+  // Ningún evento de esos agentes: el mod acaba de cargarse.
+  await $.command.run(run(''))
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /Perf review/ }))?.text).toBe('Perf review  general-purpose')
+  expect(await ui.find({ type: 'Text', text: /Old search/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('sin título automático, main deja de buscarlo tras 3 turnos (hasta un /rename o /clear)', async ($, on) => {
   let reads = 0
   const transcript = '{"type":"user","message":"hola"}'
