@@ -1,0 +1,68 @@
+{
+  "name": "workflow-telemetry",
+  "version": "0.1.0",
+  "description": "Tiempos de sesión y subagentes, auto-aprobación segura de permisos repetitivos y semáforo entre agentes para comandos que comparten CPU y base de datos",
+  "author": {
+    "name": "dpadillaor"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "keywords": [
+    "telemetry",
+    "timing",
+    "subagents",
+    "lock",
+    "permissions",
+    "mod"
+  ],
+  "userConfig": {
+    "statusLine": {
+      "type": "boolean",
+      "title": "Barra de estado",
+      "description": "Muestra la línea de tiempos bajo el prompt",
+      "default": true
+    },
+    "autoApprove": {
+      "type": "boolean",
+      "title": "Auto-aprobar permisos",
+      "description": "Convierte en 'allow' las preguntas de permiso sobre las carpetas de autoApproveDirs y git worktree list/remove dentro de worktreeDirs. Nunca anula un deny.",
+      "default": true
+    },
+    "autoApproveDirs": {
+      "type": "string",
+      "title": "Carpetas auto-aprobadas",
+      "description": "Relativas al repo, separadas por comas: leer y editar dentro se aprueba solo",
+      "default": "tooling"
+    },
+    "worktreeDirs": {
+      "type": "string",
+      "title": "Carpetas de worktrees",
+      "description": "Relativas al repo (o absolutas), separadas por comas: git worktree remove se aprueba solo dentro",
+      "default": ".claude/worktrees"
+    },
+    "lock": {
+      "type": "boolean",
+      "title": "Semáforo entre agentes",
+      "description": "Encola check.sh, verify, db:* , prisma generate, scratch-db.sh (grupo quality-and-db) e installs (grupo deps)",
+      "default": true
+    },
+    "lockDir": {
+      "type": "string",
+      "title": "Carpeta de los locks",
+      "description": "Donde se crean claude-lock-<hash-repo>-<grupo>.lock",
+      "default": "/tmp"
+    },
+    "lockTimeoutMinutes": {
+      "type": "number",
+      "title": "Timeout del semáforo (min)",
+      "description": "Pasado este tiempo en cola el comando se ejecuta sin lock",
+      "default": 8
+    },
+    "openPane": {
+      "type": "boolean",
+      "title": "Abrir el panel al empezar",
+      "description": "Abre el panel de tiempos a la derecha al empezar cada sesión (si el terminal es lo bastante ancho)",
+      "default": true
+    }
+  }
+}

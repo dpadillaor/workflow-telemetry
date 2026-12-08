@@ -1,0 +1,13 @@
+{
+  "name": "workflow-telemetry",
+  "owner": {
+    "name": "dpadillaor"
+  },
+  "plugins": [
+    {
+      "name": "workflow-telemetry",
+      "source": "./"
+    }
+  ],
+  "description": "Mods de flujo de trabajo para Claude Code"
+}
