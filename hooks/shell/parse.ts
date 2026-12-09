@@ -103,10 +103,87 @@ export function base(path: string): string {
   return path.replace(/^\.\//, '').split('/').pop() ?? path
 }
 
-function skipEnv(t: string[]): string[] {
+/** Envoltorios que se saltan delante del comando, por su nombre sin carpeta (`/usr/bin/time` es `time`). */
+const PREFIX_WRAPPERS: ReadonlySet<string> = new Set(['env', 'time', 'command'])
+/**
+ * Palabras de la shell que abren un segmento antes del comando: `for …; do pnpm test; done` deja el
+ * segmento `do pnpm test`, y el comando es `pnpm test`.
+ */
+const SHELL_KEYWORDS: ReadonlySet<string> = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!'])
+/** Opciones de `time` que llevan su valor en la palabra siguiente: `-f FMT`, `-o FICHERO`. */
+const TIME_VALUE_FLAGS: ReadonlySet<string> = new Set(['-f', '--format', '-o', '--output'])
+
+/** Las opciones de `time` desde `from` (`-f "WALL %e"`, `-o f`, `-a`, `-p`, `-v`, `--format=…`, `--`): dónde acaban. */
+function skipTimeFlags(t: string[], from: number): number {
+  let i = from
+  while (i < t.length && (t[i] ?? '').startsWith('-')) {
+    const flag = t[i] ?? ''
+    if (flag === '--') return i + 1
+    i += TIME_VALUE_FLAGS.has(flag) ? 2 : 1
+  }
+  return i
+}
+
+/** Opciones de `env` que llevan su valor en la palabra siguiente: `-u NOMBRE`, `-C CARPETA`. */
+const ENV_VALUE_FLAGS: ReadonlySet<string> = new Set(['-u', '--unset', '-C', '--chdir'])
+/** `-S`/`--split-string`: su valor es una línea que `env` reparte en palabras (`env -S "pnpm install"`). */
+const ENV_SPLIT = /^(?:-S|--split-string)(?:=?(.+))?$/
+
+/**
+ * El valor de `-S` que empieza en la palabra `at`. Una comilla pegada (`--split-string="a b"`) parte el
+ * valor en varias palabras: se unen hasta la que la cierra. Sin cierre, no hay valor (no se adivina).
+ */
+function splitValue(t: string[], at: number, first: string | undefined): { text: string; next: number } | undefined {
+  if (first === undefined) return undefined
+  const q = /["']/.exec(first)?.[0]
+  if (q === undefined || first.split(q).length % 2 === 1) return { text: first, next: at + 1 }
+  let text = first
+  for (let j = at + 1; j < t.length; j++) {
+    text += ` ${t[j] ?? ''}`
+    if ((t[j] ?? '').includes(q)) return { text: text.replace(/^([^"']*)["']/, '$1').replace(/["']$/, ''), next: j + 1 }
+  }
+  return undefined
+}
+
+/**
+ * Las opciones de `env` desde `from` (`-i`, `-0`, `-u NOMBRE`, `--unset=NOMBRE`, `-C CARPETA`,
+ * `--chdir=CARPETA`, `--`). Con `-S`, su valor se reparte en palabras y ocupa su sitio, como hace `env`:
+ * por eso devuelve las palabras (quizá otras) y dónde sigue el comando.
+ */
+function skipEnvFlags(t: string[], from: number): { t: string[]; at: number } {
+  let i = from
+  while (i < t.length && (t[i] ?? '').startsWith('-')) {
+    const flag = t[i] ?? ''
+    if (flag === '--') return { t, at: i + 1 }
+    const split = ENV_SPLIT.exec(flag)
+    if (split) {
+      // El valor pegado (`-S…`, `--split-string=…`) o la palabra siguiente; sin valor, se deja como está.
+      const from = split[1] === undefined ? i + 1 : i
+      const value = splitValue(t, from, split[1] ?? t[i + 1])
+      if (value === undefined) return { t, at: i }
+      return { t: [...t.slice(0, i), ...tokens(unquote(value.text)), ...t.slice(value.next)], at: i }
+    }
+    i += ENV_VALUE_FLAGS.has(flag) ? 2 : 1
+  }
+  return { t, at: i }
+}
+
+/**
+ * Quita lo que va delante del comando: palabras de la shell (`do`, `then`…), variables (`FOO=1`) y
+ * envoltorios como `env` y `time` (con sus opciones) o `command`, por su nombre sin carpeta.
+ */
+function skipEnv(words: string[]): string[] {
+  let t = words
   let i = 0
-  const wrapper = (x: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x) || x === 'env' || x === 'time' || x === 'command'
-  while (i < t.length && wrapper(t[i] ?? '')) i++
+  while (i < t.length) {
+    const x = t[i] ?? ''
+    const name = base(x)
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(x) || SHELL_KEYWORDS.has(x)) i++
+    else if (name === 'time') i = skipTimeFlags(t, i + 1)
+    else if (name === 'env') ({ t, at: i } = skipEnvFlags(t, i + 1))
+    else if (PREFIX_WRAPPERS.has(name)) i++
+    else break
+  }
   return t.slice(i)
 }
 

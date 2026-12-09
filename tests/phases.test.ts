@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { PhaseTracker, isPythonArgs, isWriteArgs } from '../hooks/telemetry/phases'
 import type { Phase } from '../hooks/telemetry/stats'
 import { categoryRules } from '../hooks/telemetry/categories'
+import { classifyBash } from '../hooks/telemetry/classify'
 import { SPEC_STUDIO } from './spec-studio'
 
 /** Un tracker que apunta cada fase cerrada: [fase, ms, llamadas]. */
@@ -115,8 +116,13 @@ test('en directo, escribir solo por un comando que siempre escribe al inicio de 
 
 test('los argumentos de un Bash usan las reglas del proyecto: un gate que vuelca a un log no es escribir', async () => {
   const json = JSON.stringify({ command: './scripts/check.sh > log.txt 2>&1' })
-  // Sin el fichero del proyecto, check.sh no es nada y el `>` lo hace escritura…
-  expect(isWriteArgs(json)).toBe(true)
+  // Sin el fichero del proyecto, check.sh es un comando sin categoría: el `>` no lo hace escritura
+  // (lo que cuesta es el comando, no volcar su salida)…
+  expect(isWriteArgs(json)).toBe(false)
+  expect(classifyBash('./scripts/check.sh > log.txt 2>&1').category).toBe('other')
   // …con él, es el gate: generarlo es pensar, como el resto de argumentos.
   expect(isWriteArgs(json, categoryRules(SPEC_STUDIO.categories))).toBe(false)
+  expect(classifyBash('./scripts/check.sh > log.txt 2>&1', categoryRules(SPEC_STUDIO.categories)).category).toBe('gate')
+  // Lo barato que vuelca sí escribe.
+  expect(isWriteArgs(JSON.stringify({ command: 'uptime > log.txt' }))).toBe(true)
 })

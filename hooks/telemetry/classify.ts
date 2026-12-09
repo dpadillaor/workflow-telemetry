@@ -11,8 +11,17 @@ import type { CategoryDef, CategoryId, CategoryRules } from './categories'
 
 export type Classified = { category: CategoryId; sub: string }
 
-/** Ni cuentan ni deciden: `cd x && pnpm test` es tests. */
-const NOISE = new Set(['cd', 'export', 'echo', 'sleep', 'true', 'set', 'source', '.', 'printf'])
+/** Ni cuentan ni deciden: `cd x && pnpm test` es tests; `for i in 1 2` y `done` cierran un bucle. */
+const NOISE = new Set(['cd', 'export', 'echo', 'sleep', 'true', 'set', 'source', '.', 'printf', 'for', 'done', 'fi', 'esac'])
+/**
+ * Lo barato: comandos que apenas cuestan (o solo crean algo pequeño). Pierden ante cualquier otro
+ * segmento, y si redirigen a un fichero (`uptime > f`) es escribir; un comando caro que redirige
+ * (`./bench.sh > out`) sigue siendo lo que es. Los de leer (`grep x f > out`) también son baratos.
+ */
+const CHEAP: ReadonlySet<string> = new Set([
+  'mkdir', 'touch', 'ln', 'chmod', 'chown', 'rmdir', 'echo', 'printf', 'cat', 'tee', 'cd', 'true', 'sleep', 'awk', 'sed',
+  'uptime', 'date', 'pwd', 'whoami', 'hostname', 'printenv', 'which', 'basename', 'dirname', 'seq', 'id', 'uname', 'nproc', 'free', 'df',
+])
 /** Comandos que crean, cambian, mueven o borran ficheros: siempre escriben. */
 export const FILE_WRITERS: ReadonlySet<string> = new Set(['mkdir', 'rmdir', 'cp', 'mv', 'rm', 'touch', 'ln', 'chmod', 'chown', 'install', 'sponge', 'truncate'])
 /** Opciones de xargs que llevan un valor aparte (`-n 1`, `-I {}`). */
@@ -41,8 +50,10 @@ function classifyTokens(inv: Invocation, rules: CategoryRules): Classified | und
   const [head = '', ...rest] = t
   const name = base(head)
   const found = classifyCommand(name, rest, rules)
-  // `echo x > f`, `cat > f <<'EOF'`, `grep x f > out`; lo que tiene su propia categoría la conserva.
-  if ((found === undefined || found.category === 'read' || found.category === 'other') && writesFile(t)) return writing(name)
+  // `echo x > f`, `cat > f <<'EOF'`, `grep x f > out`, `uptime > f`: lo barato que redirige escribe;
+  // lo que tiene su propia categoría, o un comando caro (`./bench.sh > out`), sigue siendo lo que es.
+  const redirectWrites = found === undefined || found.category === 'read' || (found.category === 'other' && isCheapName(name))
+  if (redirectWrites && writesFile(t)) return writing(name)
   return found
 }
 
@@ -204,9 +215,23 @@ function classifyName(name: string, rest: string[], runner?: string): Classified
   return { category: c.id, sub: runner ? `${runner} ${name}` : name }
 }
 
+/** Un nombre de comando barato: de CHEAP o de los que solo leen. */
+function isCheapName(name: string): boolean {
+  return CHEAP.has(name) || (READ.commands?.includes(name) ?? false)
+}
+
+/** Un segmento barato: por la primera palabra de su detalle (`mkdir`, `echo`, `grep`…). */
+function isCheap(c: Classified): boolean {
+  return isCheapName(c.sub.split(' ')[0] ?? '')
+}
+
 /**
- * Clasifica un comando: el segmento de mayor prioridad gana. `rules`: los patrones del proyecto.
- * Solo se lee su principio (commandHead), así el coste no crece con el comando.
+ * Clasifica un comando: gana el segmento que más cuesta. La prioridad de la tabla es esa medida
+ * (gate, tests, db, types, lint, format, deps/build, gh, git, python, y después escribir, leer y
+ * otros). Con la misma prioridad, lo barato (CHEAP) pierde ante lo demás; si siguen empatados, el
+ * primero en aparecer (lo que el usuario pidió primero suele ser lo principal). Escribir solo gana si
+ * lo único que hace la cadena es escribir: si todo lo que escribe es barato (`mkdir`, `echo > f`) y
+ * hay otro comando caro (`./build.sh`), gana ese. Solo se lee su principio (commandHead).
  */
 export function classifyBash(full: string, rules: CategoryRules = categoryRules()): Classified {
   const command = commandHead(full)
@@ -217,6 +242,9 @@ export function classifyBash(full: string, rules: CategoryRules = categoryRules(
   // Lectura solo si todo lo que hace es leer (o ruido: cd, echo…): `cat f | tee out` escribe.
   const other = found.find(c => c.category === 'other')
   if (other && found.every(c => c.category === 'read' || c.category === 'other')) return other
-  const rank = (c: Classified) => categoryDef(c.category).priority
-  return found.sort((a, b) => rank(a) - rank(b))[0] ?? { category: 'other', sub: 'bash' }
+  const rank = (c: Classified) => categoryDef(c.category).priority * 2 + (isCheap(c) ? 1 : 0)
+  const top = [...found].sort((a, b) => rank(a) - rank(b))[0] ?? { category: 'other', sub: 'bash' }
+  const costly = found.find(c => c.category === 'other' && !isCheap(c))
+  const onlyCheapWrites = found.every(c => c.category !== 'writing' || isCheap(c))
+  return top.category === 'writing' && onlyCheapWrites && costly ? costly : top
 }

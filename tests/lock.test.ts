@@ -56,3 +56,41 @@ test('en la cola del semáforo el agente sale «queued» y ese tiempo no cuenta'
   const row = all.slice(all.indexOf('pnpm verify'))
   expect(row[1]).toMatch(/^0\.[0-2]s$/)
 })
+
+test('el lock deps también tras `while !`, `if … then`, `/usr/bin/time -o f` y `env -i`, y se libera al acabar', async ($, on) => {
+  const taken: string[] = []
+  const freed: string[] = []
+  on('session.root', () => ({ value: ROOT }))
+  on('fs.write', (_, e) => {
+    taken.push((e as { path: string }).path)
+    return { value: { isSet: true, version: 1 } } as never
+  })
+  on('fs.stat', (_, e) => ({ value: e.path === projectFileOf(ROOT) ? SPEC_STUDIO_STAT : { kind: 'file', size: 1, mtimeMs: Date.now(), isLink: false, version: 1 } }) as never)
+  on('fs.read', (_, e) => ({ value: e.path === projectFileOf(ROOT) ? SPEC_STUDIO_JSON : '{}' }) as never)
+  on('fs.remove', (_, e) => {
+    freed.push((e as { path: string }).path)
+    return { value: { isDeleted: true, version: 2 } }
+  })
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('tool.run', () => ({ result: {} }))
+  await $.turn.start({ text: 'hola', turnId: 't1' })
+  const commands = [
+    'while ! pnpm install; do sleep 1; done',
+    'if pnpm install; then echo ok; fi',
+    '/usr/bin/time -o f pnpm install',
+    'env -i VAR=x pnpm install',
+  ]
+  for (const [i, command] of commands.entries()) {
+    taken.length = 0
+    freed.length = 0
+    await $.tool.run({ tool: 'Bash', command, tool_use_id: `u${i}` })
+    const deps = taken.filter(p => p.endsWith('-deps.lock'))
+    expect({ command, took: deps.length }).toEqual({ command, took: 1 })
+    expect({ command, freed: freed.filter(p => p === deps[0]).length }).toEqual({ command, freed: 1 })
+  }
+  // Sin un comando que instale, ningún lock.
+  taken.length = 0
+  await $.tool.run({ tool: 'Bash', command: 'while true; do sleep 1; done', tool_use_id: 'n1' })
+  expect(taken.filter(p => p.endsWith('.lock'))).toEqual([])
+})

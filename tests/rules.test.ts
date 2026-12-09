@@ -287,3 +287,74 @@ test('descargar o desempaquetar es escribir; git sigue siendo git', async () => 
     expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
   }
 })
+
+test('`time` se desenvuelve por su nombre base y con sus opciones: el comando que mide no queda oculto', async () => {
+  // El caso real: `pnpm test` medido con /usr/bin/time y su salida a un log; es tests, no escribir.
+  const real = 'mkdir -p /tmp/x && cd /repo && for i in 1 2; do uptime > /tmp/x/b.log; /usr/bin/time -f "WALL %e" pnpm test >> /tmp/x/b.log 2>&1; done'
+  expect(classifyBash(real).category).toBe('tests')
+  const cases: string[] = [
+    'time pnpm test',
+    '/usr/bin/time pnpm test',
+    './time pnpm test',
+    '/usr/bin/time -f "WALL %e" pnpm test',
+    "/usr/bin/time -f '%e %M' pnpm test",
+    '/usr/bin/time -o /tmp/t.txt -a pnpm test',
+    '/usr/bin/time -p pnpm test',
+    '/usr/bin/time -v pnpm test',
+    '/usr/bin/time --format="%e" --output=/tmp/t.txt pnpm test',
+    '/usr/bin/time --format "%e" pnpm test',
+    '/usr/bin/time -- pnpm test',
+    'FOO=1 /usr/bin/time -p env BAR=2 pnpm test',
+    '/usr/bin/env time -f %e pnpm test',
+  ]
+  for (const command of cases) expect({ command, category: classifyBash(command).category }).toEqual({ command, category: 'tests' })
+  // Igual que antes: lo que sigue a `time` decide la etiqueta.
+  expect(classifyBash('/usr/bin/time -f "%e" git status')).toEqual(classifyBash('git status'))
+})
+
+test('gana el segmento que más cuesta: lo barato pierde y una redirección no hace escribir a un comando caro', async () => {
+  const cases: [string, string, string][] = [
+    // El caso real: `uptime > log` y `mkdir` son baratos; lo que cuesta es `pnpm test`.
+    ['mkdir -p /tmp/x && cd /repo && for i in 1 2; do uptime > /tmp/x/b.log; /usr/bin/time -f "WALL %e" pnpm test >> /tmp/x/b.log 2>&1; done', 'tests', 'pnpm test'],
+    ['echo x > f', 'writing', 'echo'],
+    ["cat > f <<'EOF'\nhola\nEOF", 'writing', 'cat'],
+    ['mkdir -p d && pnpm install', 'deps', 'pnpm install'],
+    // Un comando caro que vuelca su salida sigue siendo lo que es; con algo barato que escribe, gana él.
+    ['./bench.sh > out.txt', 'other', 'bench.sh'],
+    ['mkdir -p out && ./bench.sh > out/r.txt', 'other', 'bench.sh'],
+    ['uptime > b.log', 'writing', 'uptime'],
+    // Empate en la misma categoría: lo barato pierde (mkdir ante tar); si no, el primero.
+    ['mkdir -p d && tar xzf a.tgz -C d', 'writing', 'tar'],
+    ['cp a b && mv c d', 'writing', 'cp'],
+    // Escribir de verdad (no barato) gana a un comando sin categoría.
+    ['./gen.sh && cp a b', 'writing', 'cp'],
+    // Un bucle: `do` y `done` no ocultan el comando.
+    ['for f in a b; do pnpm vitest run $f; done', 'tests', 'pnpm vitest'],
+  ]
+  for (const [cmd, category, sub] of cases) expect({ cmd, ...classifyBash(cmd) }).toEqual({ cmd, category, sub })
+})
+
+test('`env` se desenvuelve con sus opciones (`-i`, `-0`, `-u`, `-C`, `--`…); `-S` reparte su línea en palabras', async () => {
+  const cases: string[] = [
+    'env -i VAR=x pnpm install',
+    'env -0 pnpm install',
+    'env -u HOME pnpm install',
+    'env --unset=HOME pnpm install',
+    'env -C /repo pnpm install',
+    'env --chdir=/repo pnpm install',
+    'env -i -u A -C /repo -- B=1 pnpm install',
+    '/usr/bin/env -i pnpm install',
+    'env -S "pnpm install"',
+    'env --split-string="VAR=1 pnpm install"',
+    "env -S'pnpm install --frozen-lockfile'",
+    'while ! pnpm install; do sleep 1; done',
+    'if pnpm install; then echo ok; fi',
+  ]
+  for (const command of cases) {
+    expect({ command, category: classifyBash(command).category, lock: lockGroupOf(command) }).toEqual({ command, category: 'deps', lock: 'deps' })
+  }
+  // `-S` sin valor no rompe nada.
+  expect(classifyBash('env -S').category).toBe('other')
+  // Una comilla sin cerrar no se adivina: el comando queda sin desenvolver.
+  expect(lockGroupOf('env -S"pnpm install')).toBeUndefined()
+})
