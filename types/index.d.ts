@@ -91,6 +91,8 @@ export type TreeLine = {
   parts?: Part[]
   /** En una categoría: el id del agente al que pertenece. */
   owner?: string
+  /** En una categoría: si es la primera de su agente (en ella va el `−` que pliega todas las suyas). */
+  first?: boolean
   /** Profundidad del agente: 0 main, 1 sus hijos… */
   depth: number
 }

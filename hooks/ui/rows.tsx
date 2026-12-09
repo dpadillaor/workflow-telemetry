@@ -7,7 +7,7 @@ import type { EngineInterface, RenderChildren, RenderInput } from 'claude-code'
 import type { Part, TreeLine } from '../../types'
 import { toggleMark } from './collapse'
 import { BAR_W, CALLS_W, ICON_W, MIN_NAME, PCT_W, TIME_W, bar, callsText, clock, compactTokens, fitName, reasonedText, requestsSummary, statusColor, statusIcon, textWidth } from './format'
-import { expandKey, toggleAgent, toggleCategory } from './panel-state'
+import { collapseCategories, expandKey, openCount, toggleAgent, toggleCategory } from './panel-state'
 
 /** Flecha y punto de estado de un agente: dos columnas cada uno. */
 const TOGGLE_W = 2
@@ -72,6 +72,29 @@ export function treeRows($: EngineInterface, e: RenderInput, ctx: RowContext) {
       <Text dimColor>{l.branch}</Text>
     </Box>
   )
+
+  /**
+   * La rama de la primera categoría de un agente: en el hueco tras la línea del árbol (debajo del punto
+   * de estado) va un `−` que pliega todas sus categorías desplegadas. Sin ninguna, un espacio: la rama
+   * ocupa siempre lo mismo y nada se mueve al aparecer o desaparecer.
+   */
+  const catBranch = (l: TreeLine) => {
+    const owner = l.owner
+    if (!l.first || owner === undefined) return branch(l)
+    return (
+      <Box flexShrink={0} flexDirection="row">
+        <Text dimColor>{l.branch.slice(0, -2)}</Text>
+        {openCount(expanded, owner) > 0 ? (
+          <Button key={`fold:${owner}`} plain onPress={() => collapseCategories($, owner)}>
+            <Text dimColor>−</Text>
+          </Button>
+        ) : (
+          <Text> </Text>
+        )}
+        <Text> </Text>
+      </Box>
+    )
+  }
 
   /** Tiempo, % y barra en columnas de ancho fijo: el motor alinea, sea cual sea el ancho de los emojis. */
   const cells = (l: TreeLine, showBar: boolean) => [
@@ -235,7 +258,7 @@ export function treeRows($: EngineInterface, e: RenderInput, ctx: RowContext) {
     const pad = ' '.repeat(Math.max(1, ICON_W - textWidth(icon)))
     const line = (
       <Box flexDirection="row">
-        {branch(l)}
+        {catBranch(l)}
         {owner !== undefined && category !== undefined ? (
           <Box flexGrow={1} flexShrink={1} overflow="hidden">
             <Button key={`cat:${owner}:${category}`} plain onPress={() => toggleCategory($, owner, category)}>

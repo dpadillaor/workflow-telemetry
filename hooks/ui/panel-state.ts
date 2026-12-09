@@ -43,6 +43,18 @@ export async function toggleCategory($: EngineInterface, agentId: string, catego
   await update($, expandedAtom, list => toggled(list, expandKey(agentId, categoryId)))
 }
 
+/** Cuántas categorías de un agente están desplegadas. */
+export function openCount(expanded: ReadonlySet<string>, agentId: string): number {
+  const prefix = expandKey(agentId, '')
+  return [...expanded].filter(k => k.startsWith(prefix)).length
+}
+
+/** Pliega de una vez las categorías desplegadas de un agente (el `−` de su primera categoría); las de los demás siguen. */
+export async function collapseCategories($: EngineInterface, agentId: string): Promise<void> {
+  const prefix = expandKey(agentId, '')
+  await update($, expandedAtom, list => (list.some(k => k.startsWith(prefix)) ? list.filter(k => !k.startsWith(prefix)) : list))
+}
+
 /** Cambia de pestaña. */
 export async function showView($: EngineInterface, view: PanelView): Promise<void> {
   await update($, viewAtom, () => view)

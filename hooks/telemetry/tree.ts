@@ -217,7 +217,7 @@ export function flatten(node: TreeNode, branch = '', inner = '', depth = 0, pare
   const subs = node.children.filter(c => c.kind === 'agent')
   const rail = subs.length > 0 ? '│   ' : '    '
   const out = [lineOf(node, branch, parentMs, depth)]
-  for (const c of cats) out.push(lineOf(c, inner + rail, node.ms, depth, node.id))
+  cats.forEach((c, i) => out.push({ ...lineOf(c, inner + rail, node.ms, depth, node.id), ...(i === 0 ? { first: true } : {}) }))
   if (node.tokens) out.push({ ...lineOf(node, inner + rail, node.ms, depth), kind: 'tokens', id: undefined, label: '', ms: 0, share: 0, status: undefined })
   subs.forEach((sub, i) => {
     const isLast = i === subs.length - 1

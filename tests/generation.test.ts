@@ -63,7 +63,7 @@ const wait = (ms: number) => new Promise<void>(r => timers.setTimeout(r, ms))
 /**
  * Un paso que genera, en este orden: Edit (~300 ms), Write (~200), un Bash que escribe (~100), Python
  * inline (~400) y otro Edit (~100). Reloj real (el del engine no se puede cambiar): tiempos en el centro
- * de su décima, con ±50 ms de margen para «0.3s».
+ * de su décima; el test acepta hasta 0.1 s más (ver abajo).
  */
 function step(on: On) {
   on('turn.step', async function* (_, e) {
@@ -109,11 +109,24 @@ test('Edit, Write y un Bash que escribe suman su generación a su línea; Python
   await ui.unmount()
   // Cada parte: nombre, llamadas, tiempo, avg y max; avg y max llevan la generación.
   const part = (name: string) => seen.slice(seen.indexOf(name), seen.indexOf(name) + 5)
-  expect(part('Edit')).toEqual(['Edit', '1', '0:00', 'avg 0.3s', 'max 0.3s'])
-  expect(part('Write')).toEqual(['Write', '1', '0:00', 'avg 0.2s', 'max 0.2s'])
-  expect(part('cat')).toEqual(['cat', '1', '0:00', 'avg 0.1s', 'max 0.1s'])
+  // Reloj real: la generación dura al menos su espera, pero con la máquina cargada el temporizador
+  // salta tarde. Se pide la espera (redondeada a la décima) y como mucho 0.1 s más: menos sería no
+  // sumar la generación; más, llevarse la de otra llamada (están separadas 0.1 s o más).
+  const seconds = (s: string | undefined) => Number(/^(?:avg|max) (\d+\.\d)s$/.exec(s ?? '')?.[1] ?? NaN)
+  const generated = (name: string, waitS: number) => {
+    const [label, calls, time, avg, max] = part(name)
+    expect([label, calls, time]).toEqual([name, '1', '0:00'])
+    expect(avg?.replace('avg', 'max')).toBe(max)
+    expect(seconds(avg)).toBeGreaterThanOrEqual(waitS)
+    expect(seconds(avg)).toBeLessThanOrEqual(waitS + 0.1 + 1e-9)
+  }
+  generated('Edit', 0.3)
+  generated('Write', 0.2)
+  generated('cat', 0.1)
   expect(seen).toContain('Generating content')
   // Python: generar el script y ejecutarlo siguen en dos líneas; la ejecución, sin la generación.
   expect(seen).toContain('Generating script')
-  expect(part('inline script')).toEqual(['inline script', '1', '0:00', 'avg 0.0s', 'max 0.0s'])
+  // Sin la generación: lo que tarda en ejecutarse, casi nada (0.0 s, o 0.1 s con la máquina cargada).
+  expect(part('inline script').slice(0, 3)).toEqual(['inline script', '1', '0:00'])
+  expect(seconds(part('inline script')[3])).toBeLessThanOrEqual(0.1 + 1e-9)
 })

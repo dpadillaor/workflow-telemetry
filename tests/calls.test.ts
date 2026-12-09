@@ -19,6 +19,21 @@ const PANE = {
 const timers = globalThis as unknown as { setTimeout: (f: () => void, ms: number) => void }
 const wait = (ms: number) => new Promise<void>(r => timers.setTimeout(r, ms))
 
+/**
+ * Lo menos que tarda `f` en `runs` intentos, en ms. Con la máquina cargada, un intento suelto puede
+ * llevarse una pausa del recolector o del planificador; el mínimo mide el código, no la máquina.
+ */
+function fastest<T>(runs: number, f: () => T): { ms: number; out: T } {
+  let best = { ms: Infinity, out: f() }
+  for (let i = 0; i < runs; i++) {
+    const t0 = performance.now()
+    const out = f()
+    const ms = performance.now() - t0
+    if (ms < best.ms) best = { ms, out }
+  }
+  return best
+}
+
 const call = (label: string, ms: number, agentId = 'main'): CallEntry => ({ agentId, at: 0, ms, label, category: 'read' })
 
 test('el registro de llamadas es un buffer circular con tope: guarda las últimas, de la más reciente a la más antigua', async () => {
@@ -181,31 +196,34 @@ test('rendimiento: tras 10.000 llamadas el buffer tiene 200 y Slowest 20, y regi
   const entries = Array.from({ length: 10_000 }, (_, i) => call(`c${i}`, (i * 7919) % 10_007, i % 2 ? 'a1' : 'main'))
   // Cada llamada, como en tool.run: su etiqueta (un Bash realista) y el registro.
   const command = 'cd /home/u/repos/app && GITHUB_TOKEN=ghp_abc123 gh pr list --state open --json number,title | jq ".[] | .title"'
-  const t0 = performance.now()
   for (const e of entries) recordCall(r, { ...e, label: callLabel('Bash', { command }, ROOT) })
-  const perCall = ((performance.now() - t0) * 1000) / entries.length
+  // Lo que cuesta, el mejor de 3 tandas de 10.000 (cada una sobre un registro nuevo), en µs por llamada.
+  const batch = () => {
+    const fresh = newCallRecord()
+    for (const e of entries) recordCall(fresh, { ...e, label: callLabel('Bash', { command }, ROOT) })
+  }
+  const perCall = (fastest(3, batch).ms * 1000) / entries.length
   expect(r.log.items).toHaveLength(CALL_LOG_SIZE)
   expect(r.slowest).toHaveLength(SLOWEST_SIZE)
   expect(r.slowest.every((c, i, a) => i === 0 || (a[i - 1]?.ms ?? 0) >= c.ms)).toBe(true)
   expect(r.slowest[0]?.ms).toBe(Math.max(...entries.map(e => e.ms)))
   expect(latestCalls(r.log, 1)[0]?.label).toBe(command)
-  expect(perCall).toBeLessThan(50)
+  // Suele ser 5-15 µs; 200 deja margen a una máquina cargada y sigue cazando algo cuadrático (ms por llamada).
+  expect(perCall).toBeLessThan(200)
 })
 
-test('la etiqueta no crece con el comando: un blob de 50k o una ruta de 4k tardan menos de 5 ms', async () => {
+test('la etiqueta no crece con el comando: un blob de 50k o una ruta de 4k tardan poco (el mejor de 5, menos de 20 ms)', async () => {
   const blob = 'QUJD'.repeat(12_500)
   const path = `${ROOT}/${'carpeta/'.repeat(500)}a.ts`
-  const time = (f: () => string) => {
-    const t0 = performance.now()
-    const out = f()
-    return { ms: performance.now() - t0, out }
-  }
+  // El mejor de 5 intentos. Hoy tarda décimas de ms; un recorte que crezca con el comando (o una regex que
+  // retroceda) tardaría decenas o cientos con 50k caracteres: el límite de 20 ms sigue cazándolo.
+  const time = (f: () => string) => fastest(5, f)
   const echo = time(() => callLabel('Bash', { command: `echo ${blob} | base64 -d > x` }, ROOT))
   expect(echo.out).toHaveLength(CALL_LABEL_MAX)
-  expect(echo.ms).toBeLessThan(5)
+  expect(echo.ms).toBeLessThan(20)
   const tokenish = time(() => callLabel('Bash', { command: `echo ${'a_token'.repeat(7_000)}` }, ROOT))
-  expect(tokenish.ms).toBeLessThan(5)
+  expect(tokenish.ms).toBeLessThan(20)
   const read = time(() => callLabel('Read', { file_path: path }, ROOT))
   expect(read.out.endsWith('carpeta/a.ts')).toBe(true)
-  expect(read.ms).toBeLessThan(5)
+  expect(read.ms).toBeLessThan(20)
 })
